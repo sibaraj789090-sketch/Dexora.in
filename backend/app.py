@@ -24,6 +24,7 @@ from services.downloader import (
     VideoDownloaderService,
     detect_js_runtimes,
     has_ffmpeg,
+    has_ffprobe,
 )
 from services.rate_limiter import RateLimiter
 from services.url_validator import (
@@ -56,6 +57,7 @@ def _health_payload() -> dict:
         "environment": Config.ENV,
         "yt_dlp_version": yt_dlp.version.__version__,
         "ffmpeg_available": has_ffmpeg(),
+        "ffprobe_available": has_ffprobe(),
         "js_runtimes": list(detect_js_runtimes().keys()),
         "max_download_size_mb": Config.MAX_DOWNLOAD_SIZE_MB,
         "supported_platforms": ["youtube", "instagram", "facebook"],
@@ -107,11 +109,12 @@ def create_app() -> Flask:
         o.pattern if hasattr(o, "pattern") else str(o) for o in Config.ALLOWED_ORIGINS
     ]
     logger.info(
-        "Initialized Flask API (env=%s, python=%s, yt-dlp=%s, ffmpeg=%s, js_runtimes=%s, cors_origins=%d)",
+        "Initialized Flask API (env=%s, python=%s, yt-dlp=%s, ffmpeg=%s, ffprobe=%s, js_runtimes=%s, cors_origins=%d)",
         Config.ENV,
         sys.executable,
         yt_dlp.version.__version__,
         has_ffmpeg(),
+        has_ffprobe(),
         list(js_runtimes.keys()),
         len(configured_origins_summary),
     )

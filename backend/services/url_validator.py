@@ -37,7 +37,7 @@ FACEBOOK_HOSTS = frozenset({
 SUPPORTED_HOSTS = YOUTUBE_HOSTS | INSTAGRAM_HOSTS | FACEBOOK_HOSTS
 
 CONTROL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f\s]")
-FORMAT_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_+\-/]{0,63}$")
+FORMAT_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.+\-/]{0,160}$")
 JOB_ID_RE = re.compile(
     r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
 )

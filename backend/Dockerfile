@@ -4,10 +4,12 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PORT=5001
 
-# Install ffmpeg (for HD MP4 merging) and nodejs (for yt-dlp JS challenge runtime)
+# Install ffmpeg + ffprobe (for HD MP4 audio/video merging & stream validation) and nodejs (for yt-dlp JS challenge runtime)
 RUN apt-get update && \
     apt-get install -y --no-install-recommends ffmpeg nodejs ca-certificates && \
-    rm -rf /var/lib/apt/lists/*
+    rm -rf /var/lib/apt/lists/* && \
+    ffmpeg -version && \
+    ffprobe -version
 
 WORKDIR /app/backend
 

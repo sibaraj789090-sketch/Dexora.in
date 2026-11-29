@@ -2,10 +2,12 @@
 
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
 from dataclasses import dataclass, field
+import json
 import logging
 import os
 import re
 import shutil
+import subprocess
 import threading
 import time
 from typing import Any
@@ -68,8 +70,238 @@ class _CapturingLogger:
             logger.error("[yt-dlp:%s] %s", self.context, cleaned)
 
 
+MP4_NATIVE_AUDIO_CODECS = frozenset({"aac", "mp3", "alac", "ac3", "eac3"})
+NON_MEDIA_EXTS = frozenset({"mhtml", "jpg", "jpeg", "png", "webp", "vtt", "srt", "ttml"})
+AUDIO_ONLY_EXTS = frozenset({"m4a", "mp3", "aac", "ogg", "opus", "flac", "wav"})
+
+
+def ffmpeg_path() -> str | None:
+    return shutil.which("ffmpeg")
+
+
+def ffprobe_path() -> str | None:
+    return shutil.which("ffprobe")
+
+
 def has_ffmpeg() -> bool:
-    return shutil.which("ffmpeg") is not None
+    return ffmpeg_path() is not None
+
+
+def has_ffprobe() -> bool:
+    return ffprobe_path() is not None
+
+
+def probe_media_streams(file_path: str) -> dict[str, Any]:
+    """Inspect media streams using ffprobe to verify video and audio presence/codecs."""
+    probe_bin = ffprobe_path()
+    if not probe_bin:
+        return {
+            "available": False,
+            "has_video": False,
+            "has_audio": False,
+            "video_codecs": [],
+            "audio_codecs": [],
+            "streams": [],
+        }
+
+    try:
+        proc = subprocess.run(
+            [
+                probe_bin,
+                "-v",
+                "error",
+                "-show_entries",
+                "stream=index,codec_type,codec_name,channels,sample_rate,bit_rate",
+                "-of",
+                "json",
+                file_path,
+            ],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            shell=False,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        logger.warning("ffprobe execution failed: %s", exc)
+        return {
+            "available": False,
+            "has_video": False,
+            "has_audio": False,
+            "video_codecs": [],
+            "audio_codecs": [],
+            "streams": [],
+        }
+
+    if proc.returncode != 0:
+        logger.warning("ffprobe returned non-zero (%s): %s", proc.returncode, proc.stderr.strip()[:200])
+        return {
+            "available": True,
+            "has_video": False,
+            "has_audio": False,
+            "video_codecs": [],
+            "audio_codecs": [],
+            "streams": [],
+        }
+
+    try:
+        payload = json.loads(proc.stdout or "{}")
+    except json.JSONDecodeError:
+        payload = {}
+
+    streams = payload.get("streams") if isinstance(payload, dict) else []
+    if not isinstance(streams, list):
+        streams = []
+
+    video_codecs = [
+        str(s.get("codec_name") or "").lower()
+        for s in streams
+        if isinstance(s, dict) and s.get("codec_type") == "video"
+    ]
+    audio_codecs = [
+        str(s.get("codec_name") or "").lower()
+        for s in streams
+        if isinstance(s, dict) and s.get("codec_type") == "audio"
+    ]
+
+    return {
+        "available": True,
+        "has_video": len(video_codecs) > 0,
+        "has_audio": len(audio_codecs) > 0,
+        "video_codecs": video_codecs,
+        "audio_codecs": audio_codecs,
+        "streams": streams,
+    }
+
+
+def _merge_video_and_audio_ffmpeg(video_path: str, audio_path: str, output_path: str) -> None:
+    """Merge separate video and audio files into MP4 while preserving original audio quality."""
+    bin_path = ffmpeg_path()
+    if not bin_path:
+        raise DownloadServiceError(
+            "AUDIO_MERGE_FAILED",
+            "FFmpeg is not available on the server to merge audio and video.",
+            http_status=500,
+        )
+
+    audio_probe = probe_media_streams(audio_path)
+    audio_codecs = audio_probe.get("audio_codecs") or []
+    preserve_audio_copy = bool(audio_codecs) and all(c in MP4_NATIVE_AUDIO_CODECS for c in audio_codecs)
+
+    cmd = [
+        bin_path,
+        "-y",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-i",
+        video_path,
+        "-i",
+        audio_path,
+        "-map",
+        "0:v:0",
+        "-map",
+        "1:a:0",
+        "-c:v",
+        "copy",
+    ]
+    if preserve_audio_copy:
+        cmd.extend(["-c:a", "copy"])
+    else:
+        cmd.extend(["-c:a", "aac", "-b:a", "192k"])
+    cmd.extend(["-movflags", "+faststart", "-shortest", output_path])
+
+    try:
+        proc = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            timeout=90,
+            shell=False,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        raise DownloadServiceError(
+            "TIMEOUT",
+            "Merging audio and video timed out. Please try again.",
+            http_status=504,
+        )
+    except OSError as exc:
+        logger.error("Failed to run ffmpeg merge: %s", exc)
+        raise DownloadServiceError(
+            "AUDIO_MERGE_FAILED",
+            "Could not merge audio and video tracks into an MP4 file.",
+            http_status=500,
+        )
+
+    if proc.returncode != 0 or not os.path.isfile(output_path) or os.path.getsize(output_path) <= 0:
+        logger.error("FFmpeg merge failed (code=%s): %s", proc.returncode, proc.stderr.strip()[:300])
+        raise DownloadServiceError(
+            "AUDIO_MERGE_FAILED",
+            "Could not merge audio and video tracks into a playable MP4 file.",
+            http_status=500,
+        )
+
+
+def _ensure_mp4_compatible_audio(file_path: str, probe: dict[str, Any], job_dir: str) -> str:
+    """Keep native MP4 audio (AAC/MP3) untouched; convert non-MP4 codecs (e.g. Opus) to AAC so phones play sound."""
+    _, ext_dot = os.path.splitext(file_path)
+    if ext_dot.lower() != ".mp4":
+        return file_path
+
+    audio_codecs = probe.get("audio_codecs") or []
+    if not audio_codecs or all(c in MP4_NATIVE_AUDIO_CODECS for c in audio_codecs):
+        return file_path
+
+    bin_path = ffmpeg_path()
+    if not bin_path:
+        return file_path
+
+    remuxed_path = os.path.join(job_dir, "media_aac.mp4")
+    cmd = [
+        bin_path,
+        "-y",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-i",
+        file_path,
+        "-map",
+        "0:v:0",
+        "-map",
+        "0:a:0",
+        "-c:v",
+        "copy",
+        "-c:a",
+        "aac",
+        "-b:a",
+        "192k",
+        "-movflags",
+        "+faststart",
+        remuxed_path,
+    ]
+    try:
+        proc = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            timeout=90,
+            shell=False,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        logger.warning("AAC remux skipped due to ffmpeg error: %s", exc)
+        return file_path
+
+    if proc.returncode == 0 and os.path.isfile(remuxed_path) and os.path.getsize(remuxed_path) > 0:
+        remuxed_probe = probe_media_streams(remuxed_path)
+        if remuxed_probe.get("has_audio"):
+            logger.info(
+                "Transcoded non-MP4 audio codec %s -> aac for universal playback",
+                audio_codecs,
+            )
+            return remuxed_path
+    return file_path
 
 
 def detect_js_runtimes() -> dict[str, dict[str, str]]:
@@ -366,74 +598,155 @@ def _estimate_size(fmt: dict[str, Any], duration: float | None) -> int | None:
     return None
 
 
-def _normalize_formats(info: dict[str, Any], max_bytes: int) -> list[dict[str, Any]]:
+def _is_audio_only_format(fmt: dict[str, Any]) -> bool:
+    """Detect audio-only streams including Instagram DASH audio tracks where codec strings may be omitted."""
+    vcodec = str(fmt.get("vcodec") or "").lower()
+    acodec = str(fmt.get("acodec") or "").lower()
+    video_ext = str(fmt.get("video_ext") or "").lower()
+    audio_ext = str(fmt.get("audio_ext") or "").lower()
+    ext = str(fmt.get("ext") or "").lower()
+    height = fmt.get("height")
+
+    if ext in NON_MEDIA_EXTS:
+        return False
+
+    explicit_no_video = (vcodec == "none") or (video_ext == "none" and not vcodec)
+    has_explicit_audio = (acodec not in ("", "none")) or (audio_ext not in ("", "none"))
+
+    if explicit_no_video and has_explicit_audio:
+        return True
+
+    # Fallback for audio-only containers without height/vcodec
+    if not vcodec and not height and ext in AUDIO_ONLY_EXTS and acodec != "none":
+        return True
+
+    return False
+
+
+def _select_best_audio_formats(
+    raw_formats: list[Any],
+) -> tuple[dict[str, dict[str, Any]], dict[str, Any] | None, dict[str, Any] | None]:
+    """Return (best_audio_by_ext, best_audio_overall, preferred_merge_audio)."""
+    best_audio_by_ext: dict[str, dict[str, Any]] = {}
+    best_audio_overall: dict[str, Any] | None = None
+    best_aac_audio: dict[str, Any] | None = None
+
+    for fmt in raw_formats:
+        if not isinstance(fmt, dict) or fmt.get("has_drm") or not fmt.get("format_id"):
+            continue
+        if not _is_audio_only_format(fmt):
+            continue
+
+        abr = float(fmt.get("abr") or fmt.get("tbr") or 0)
+        ext = (fmt.get("ext") or fmt.get("audio_ext") or "m4a").lower()
+        acodec = str(fmt.get("acodec") or "").lower()
+
+        prev = best_audio_by_ext.get(ext)
+        if prev is None or abr > float(prev.get("abr") or prev.get("tbr") or 0):
+            best_audio_by_ext[ext] = fmt
+
+        if best_audio_overall is None or abr > float(
+            best_audio_overall.get("abr") or best_audio_overall.get("tbr") or 0
+        ):
+            best_audio_overall = fmt
+
+        is_aac_compatible = ext == "m4a" or "mp4a" in acodec or "aac" in acodec
+        if is_aac_compatible and (
+            best_aac_audio is None
+            or abr > float(best_aac_audio.get("abr") or best_aac_audio.get("tbr") or 0)
+        ):
+            best_aac_audio = fmt
+
+    merge_audio = best_aac_audio or best_audio_by_ext.get("m4a") or best_audio_overall
+    return best_audio_by_ext, best_audio_overall, merge_audio
+
+
+def _normalize_formats(
+    info: dict[str, Any],
+    max_bytes: int,
+    platform: str | None = None,
+) -> list[dict[str, Any]]:
     """Build a clean, deduplicated list of real video and audio download options."""
     raw_formats = info.get("formats") or []
     duration = info.get("duration")
     ffmpeg_ok = has_ffmpeg()
 
-    best_audio_by_ext: dict[str, dict[str, Any]] = {}
-    best_audio_overall: dict[str, Any] | None = None
-
-    for fmt in raw_formats:
-        if not isinstance(fmt, dict) or fmt.get("has_drm"):
-            continue
-        vcodec = fmt.get("vcodec")
-        acodec = fmt.get("acodec")
-
-        if (not vcodec or vcodec == "none") and acodec and acodec != "none":
-            abr = float(fmt.get("abr") or fmt.get("tbr") or 0)
-            ext = (fmt.get("ext") or "m4a").lower()
-            prev = best_audio_by_ext.get(ext)
-            if prev is None or abr > float(prev.get("abr") or prev.get("tbr") or 0):
-                best_audio_by_ext[ext] = fmt
-            if best_audio_overall is None or abr > float(
-                best_audio_overall.get("abr") or best_audio_overall.get("tbr") or 0
-            ):
-                best_audio_overall = fmt
-
-    merge_audio = best_audio_by_ext.get("m4a") or best_audio_overall
+    best_audio_by_ext, best_audio_overall, merge_audio = _select_best_audio_formats(raw_formats)
     merge_audio_id = merge_audio.get("format_id") if merge_audio else None
     merge_audio_size = _estimate_size(merge_audio, duration) if merge_audio else 0
 
     video_by_height: dict[int, dict[str, Any]] = {}
     fallback_video_options: list[dict[str, Any]] = []
+    saw_video_without_audio = False
 
     for fmt in raw_formats:
         if not isinstance(fmt, dict) or fmt.get("has_drm"):
             continue
-        vcodec = fmt.get("vcodec")
-        acodec = fmt.get("acodec")
         fmt_id = fmt.get("format_id")
         if not fmt_id:
             continue
 
-        # Ignore storyboard / image-only pseudo-formats
         ext = (fmt.get("ext") or "mp4").lower()
-        if ext in ("mhtml", "jpg", "jpeg", "png", "webp", "vtt", "srt"):
+        if ext in NON_MEDIA_EXTS:
             continue
 
-        has_video = bool(vcodec and vcodec != "none")
-        has_audio = bool(acodec and acodec != "none")
+        if _is_audio_only_format(fmt):
+            continue
+
+        vcodec_raw = fmt.get("vcodec")
+        acodec_raw = fmt.get("acodec")
+        vcodec = str(vcodec_raw).lower() if vcodec_raw else ""
+        acodec = str(acodec_raw).lower() if acodec_raw else ""
+        video_ext = str(fmt.get("video_ext") or "").lower()
+        audio_ext = str(fmt.get("audio_ext") or "").lower()
+        height = fmt.get("height")
+        width = fmt.get("width")
+        fmt_id_str = str(fmt_id)
+
+        if vcodec == "none" or (video_ext == "none" and not vcodec):
+            continue
+
+        # Instagram progressive `video_versions` frequently omit vcodec (None) even though they are valid MP4s
+        is_progressive_ig_mp4 = (
+            platform == "instagram"
+            and not fmt_id_str.lower().startswith("dash")
+            and ext in ("mp4", "mov")
+            and (isinstance(height, (int, float)) or isinstance(width, (int, float)) or bool(fmt.get("url")))
+        )
+
+        has_video = bool(vcodec and vcodec != "none") or is_progressive_ig_mp4
         if not has_video:
             continue
 
-        height = fmt.get("height")
+        # Determine audio presence carefully:
+        # - acodec == "none" or audio_ext == "none" => video-only stream (MUST merge with audio)
+        # - Instagram progressive video_versions sets acodec=None when has_audio is True (and 'none' when False)
+        if acodec == "none" or (audio_ext == "none" and not acodec):
+            has_audio = False
+        elif acodec and acodec not in ("none", "unknown"):
+            has_audio = True
+        elif is_progressive_ig_mp4 and acodec_raw is None:
+            has_audio = True
+        else:
+            # Unknown audio state on a DASH/split track: require merge so we never deliver a silent MP4
+            has_audio = False
+
         fps = fmt.get("fps")
         v_size = _estimate_size(fmt, duration)
 
         needs_merge = not has_audio
         if needs_merge and not (ffmpeg_ok and merge_audio_id):
+            saw_video_without_audio = True
             continue
 
-        effective_format_id = f"{fmt_id}+{merge_audio_id}" if needs_merge else str(fmt_id)
+        effective_format_id = f"{fmt_id_str}+{merge_audio_id}" if needs_merge else fmt_id_str
         effective_ext = "mp4" if (needs_merge or ext == "mp4") else ext
         effective_size = None
         if v_size is not None:
             effective_size = v_size + (merge_audio_size or 0) if needs_merge else v_size
 
         is_mp4 = 1 if effective_ext == "mp4" else 0
-        is_h264 = 1 if "avc" in str(vcodec).lower() or "h264" in str(vcodec).lower() else 0
+        is_h264 = 1 if ("avc" in vcodec or "h264" in vcodec or is_progressive_ig_mp4) else 0
         is_progressive = 1 if not needs_merge else 0
         tbr = float(fmt.get("tbr") or 0)
         score = (is_mp4 * 1000) + (is_h264 * 400) + (is_progressive * 250) + min(tbr, 200)
@@ -476,11 +789,17 @@ def _normalize_formats(info: dict[str, Any], max_bytes: int) -> list[dict[str, A
             fallback_video_options, key=lambda x: x["_score"], reverse=True
         )[:3]
 
-    # Single-stream fallback ONLY when yt-dlp actually returned a direct playable stream URL
-    if not video_options and info.get("url") and not info.get("has_drm"):
+    # Single-stream fallback ONLY when yt-dlp returned a direct stream that is NOT explicitly muted
+    info_acodec = str(info.get("acodec") or "").lower()
+    if not video_options and info.get("url") and not info.get("has_drm") and info_acodec != "none":
+        fallback_fid = str(info.get("format_id") or "best")
+        needs_merge = False
+        if platform == "instagram" and fallback_fid.lower().startswith("dash") and ffmpeg_ok and merge_audio_id:
+            fallback_fid = f"{fallback_fid}+{merge_audio_id}"
+            needs_merge = True
         video_options = [
             {
-                "format_id": str(info.get("format_id") or "best"),
+                "format_id": fallback_fid,
                 "kind": "video",
                 "quality": _quality_label(info.get("height"), info.get("format_note")),
                 "height": int(info["height"]) if isinstance(info.get("height"), (int, float)) else 0,
@@ -488,11 +807,25 @@ def _normalize_formats(info: dict[str, Any], max_bytes: int) -> list[dict[str, A
                 "filesize": _estimate_size(info, duration),
                 "fps": None,
                 "has_audio": True,
-                "needs_merge": False,
+                "needs_merge": needs_merge,
                 "exceeds_limit": False,
                 "_score": 0,
             }
         ]
+
+    # If Instagram only returned video-only tracks with zero accessible audio tracks (or FFmpeg missing), fail honestly
+    if platform == "instagram" and not video_options and saw_video_without_audio:
+        if merge_audio_id and not ffmpeg_ok:
+            raise DownloadServiceError(
+                "AUDIO_MERGE_FAILED",
+                "FFmpeg is required on the server to merge Instagram audio and video streams.",
+                http_status=500,
+            )
+        raise DownloadServiceError(
+            "NO_AUDIO_STREAM",
+            "Instagram did not provide an accessible audio stream for this Reel, or the video has no audio track.",
+            http_status=422,
+        )
 
     # Audio-only options
     audio_options: list[dict[str, Any]] = []
@@ -607,6 +940,9 @@ class VideoDownloaderService:
         js_runtimes = detect_js_runtimes()
         if js_runtimes:
             opts["js_runtimes"] = js_runtimes
+        ff_bin = ffmpeg_path()
+        if ff_bin:
+            opts["ffmpeg_location"] = os.path.dirname(ff_bin)
         return opts
 
     def analyze_video(self, validated: ValidatedUrl) -> dict[str, Any]:
@@ -660,7 +996,7 @@ class VideoDownloaderService:
                 http_status=400,
             )
 
-        formats = _normalize_formats(info, Config.MAX_DOWNLOAD_SIZE_BYTES)
+        formats = _normalize_formats(info, Config.MAX_DOWNLOAD_SIZE_BYTES, platform=validated.platform)
         if not formats:
             logger.warning(
                 "No downloadable non-DRM formats returned for platform=%s (warnings=%s)",
@@ -779,17 +1115,25 @@ class VideoDownloaderService:
                         job.progress = 99.0
                         job.updated_at = time.time()
 
+            effective_format = job.format_id
+            if job.platform == "instagram" and effective_format == "best":
+                effective_format = (
+                    "bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best[acodec!=none][vcodec!=none]/best"
+                    if has_ffmpeg()
+                    else "best[acodec!=none][vcodec!=none]/best"
+                )
+
             opts = self._base_ydl_opts(ydl_logger)
             opts.update(
                 {
-                    "format": job.format_id,
+                    "format": effective_format,
                     "outtmpl": output_template,
                     "progress_hooks": [_progress_hook],
                     "postprocessor_hooks": [_postprocessor_hook],
                     "restrictfilenames": True,
                 }
             )
-            if "+" in job.format_id and has_ffmpeg():
+            if has_ffmpeg() and ("+" in effective_format or job.platform == "instagram"):
                 opts["merge_output_format"] = "mp4"
 
             with self._lock:
@@ -818,6 +1162,94 @@ class VideoDownloaderService:
 
             final_path = max(candidates, key=lambda p: os.path.getsize(p))
             confined_path = self.temp_manager.ensure_confined_path(final_path)
+
+            # Instagram-specific audio verification, fallback merge, and MP4 audio compatibility check
+            if job.platform == "instagram":
+                probe = probe_media_streams(confined_path)
+                logger.info(
+                    "FFprobe Instagram output [job=%s]: available=%s has_video=%s has_audio=%s v=%s a=%s",
+                    job.job_id[:8],
+                    probe["available"],
+                    probe["has_video"],
+                    probe["has_audio"],
+                    probe["video_codecs"],
+                    probe["audio_codecs"],
+                )
+
+                # Only require an audio stream when the output actually contains video (skip for intentional audio-only downloads)
+                if probe["available"] and probe["has_video"] and not probe["has_audio"]:
+                    raw_formats = info.get("formats") if isinstance(info, dict) else []
+                    _, _, fallback_audio = _select_best_audio_formats(raw_formats or [])
+                    fallback_audio_id = fallback_audio.get("format_id") if fallback_audio else None
+
+                    if fallback_audio_id and has_ffmpeg():
+                        logger.info(
+                            "Instagram output lacked audio [job=%s]; downloading audio track %s and merging with FFmpeg",
+                            job.job_id[:8],
+                            fallback_audio_id,
+                        )
+                        with self._lock:
+                            job.status = "merging"
+                            job.progress = 99.0
+                            job.updated_at = time.time()
+
+                        audio_dir = self.temp_manager.ensure_confined_path(os.path.join(job_dir, "audio_track"))
+                        os.makedirs(audio_dir, mode=0o700, exist_ok=True)
+                        audio_opts = self._base_ydl_opts(ydl_logger)
+                        audio_opts.update(
+                            {
+                                "format": str(fallback_audio_id),
+                                "outtmpl": os.path.join(audio_dir, "audio.%(ext)s"),
+                                "restrictfilenames": True,
+                            }
+                        )
+                        with yt_dlp.YoutubeDL(audio_opts) as audio_ydl:
+                            audio_ydl.extract_info(job.url, download=True)
+
+                        audio_files = [
+                            os.path.join(audio_dir, name)
+                            for name in os.listdir(audio_dir)
+                            if os.path.isfile(os.path.join(audio_dir, name))
+                            and not name.endswith(".part")
+                            and not name.endswith(".ytdl")
+                        ]
+                        if audio_files:
+                            audio_path = self.temp_manager.ensure_confined_path(
+                                max(audio_files, key=lambda p: os.path.getsize(p))
+                            )
+                            merged_path = self.temp_manager.ensure_confined_path(
+                                os.path.join(job_dir, "merged_with_audio.mp4")
+                            )
+                            _merge_video_and_audio_ffmpeg(confined_path, audio_path, merged_path)
+                            confined_path = merged_path
+                            probe = probe_media_streams(confined_path)
+                            logger.info(
+                                "FFprobe Instagram merged output [job=%s]: has_video=%s has_audio=%s v=%s a=%s",
+                                job.job_id[:8],
+                                probe["has_video"],
+                                probe["has_audio"],
+                                probe["video_codecs"],
+                                probe["audio_codecs"],
+                            )
+
+                    if not probe["has_audio"]:
+                        raise DownloadServiceError(
+                            "NO_AUDIO_STREAM",
+                            "Instagram did not provide an accessible audio stream for this Reel, or the video has no audio track.",
+                            http_status=422,
+                        )
+
+                if probe["available"] and probe["has_video"] and probe["has_audio"]:
+                    compatible_path = _ensure_mp4_compatible_audio(confined_path, probe, job_dir)
+                    confined_path = self.temp_manager.ensure_confined_path(compatible_path)
+                    final_probe = probe_media_streams(confined_path)
+                    if final_probe["available"] and not final_probe["has_audio"]:
+                        raise DownloadServiceError(
+                            "NO_AUDIO_STREAM",
+                            "Audio stream could not be preserved in the final MP4 file.",
+                            http_status=422,
+                        )
+
             final_size = os.path.getsize(confined_path)
 
             if final_size <= 0:

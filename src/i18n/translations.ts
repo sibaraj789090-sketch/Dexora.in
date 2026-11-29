@@ -425,6 +425,10 @@ export const TRANSLATIONS: Record<Language, TranslationStrings> = {
         'Instagram restricted unauthenticated server access for this Reel (login or authorization required). This tool does not bypass Instagram login or access controls.',
       NO_VIDEO_IN_POST:
         'This link points to a photo or carousel post with no downloadable video stream.',
+      NO_AUDIO_STREAM:
+        'Instagram did not provide an accessible audio stream for this Reel, or the video has no audio track.',
+      AUDIO_MERGE_FAILED:
+        'Could not merge audio and video into a playable MP4 file right now. Please try another quality option.',
       PLATFORM_RESTRICTED:
         'The platform temporarily blocked automated access from this server IP (bot check or HTTP 403). Try another public video or retry later.',
       PLATFORM_RATE_LIMITED:
@@ -714,6 +718,10 @@ export const TRANSLATIONS: Record<Language, TranslationStrings> = {
         'Instagram ने इस Reel के लिए बिना लॉगिन के सर्वर एक्सेस सीमित किया है। यह टूल Instagram लॉगिन या सुरक्षा प्रतिबंधों को बायपास नहीं करता।',
       NO_VIDEO_IN_POST:
         'यह लिंक किसी फ़ोटो या कैरोसेल पोस्ट का है जिसमें डाउनलोड योग्य वीडियो नहीं है।',
+      NO_AUDIO_STREAM:
+        'Instagram ने इस Reel के लिए कोई ऑडियो स्ट्रीम उपलब्ध नहीं कराई है, या इस वीडियो में ध्वनि नहीं है।',
+      AUDIO_MERGE_FAILED:
+        'ऑडियो और वीडियो को MP4 में मर्ज करने में समस्या आई। कृपया दूसरा क्वालिटी विकल्प चुनें।',
       PLATFORM_RESTRICTED:
         'प्लेटफ़ॉर्म ने इस सर्वर IP से स्वचालित अनुरोध को अस्थायी रूप से रोका है (बॉट जाँच या HTTP 403)। कृपया बाद में या किसी अन्य पब्लिक लिंक के साथ प्रयास करें।',
       PLATFORM_RATE_LIMITED:
