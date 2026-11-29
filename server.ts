@@ -50,6 +50,24 @@ function waitForFlask(timeoutMs = 15000): Promise<boolean> {
   });
 }
 
+function resolvePythonBin(): string {
+  if (process.env.PYTHON_BIN) {
+    return process.env.PYTHON_BIN;
+  }
+  const candidates = [
+    path.resolve(__dirname, 'backend', '.venv', 'bin', 'python'),
+    path.resolve(__dirname, '.venv', 'bin', 'python'),
+    path.resolve(__dirname, 'backend', '.venv', 'Scripts', 'python.exe'),
+    path.resolve(__dirname, '.venv', 'Scripts', 'python.exe'),
+  ];
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) {
+      return candidate;
+    }
+  }
+  return 'python3';
+}
+
 function startFlaskBackend(): void {
   const backendEntry = path.resolve(__dirname, 'backend', 'app.py');
   if (!fs.existsSync(backendEntry)) {
@@ -57,13 +75,15 @@ function startFlaskBackend(): void {
     return;
   }
 
-  const pythonBin = process.env.PYTHON_BIN || 'python3';
+  const pythonBin = resolvePythonBin();
+  console.log(`[server] Starting Python Flask backend using: ${pythonBin}`);
   const child = spawn(pythonBin, [backendEntry], {
     cwd: path.resolve(__dirname, 'backend'),
     env: {
       ...process.env,
       FLASK_HOST,
       FLASK_PORT: String(FLASK_PORT),
+      PORT: String(FLASK_PORT),
       FLASK_DEBUG: 'false',
       PYTHONUNBUFFERED: '1',
     },
@@ -110,9 +130,7 @@ async function createServer() {
     console.log(`[server] Flask API ready on http://${FLASK_HOST}:${FLASK_PORT}`);
   }
 
-  // Stream /api/* directly to the Python Flask backend without buffering downloads in memory
-  app.use('/api', (req, res) => {
-    const targetPath = `/api${req.url}`;
+  const proxyToFlask = (targetPath: string, req: express.Request, res: express.Response) => {
     const headers: http.OutgoingHttpHeaders = { ...req.headers };
     headers.host = `${FLASK_HOST}:${FLASK_PORT}`;
     const clientIp = req.ip || req.socket.remoteAddress || '';
@@ -157,6 +175,16 @@ async function createServer() {
     });
 
     req.pipe(proxyReq);
+  };
+
+  // Proxy /health directly to Flask so local preview mirrors Render's health check path
+  app.get('/health', (req, res) => {
+    proxyToFlask('/health', req, res);
+  });
+
+  // Stream /api/* directly to the Python Flask backend without buffering downloads in memory
+  app.use('/api', (req, res) => {
+    proxyToFlask(`/api${req.url}`, req, res);
   });
 
   if (!IS_PROD) {

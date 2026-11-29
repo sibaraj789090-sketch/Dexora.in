@@ -12,7 +12,13 @@ const INSTAGRAM_HOSTS = new Set([
   'instagram.com',
   'www.instagram.com',
   'm.instagram.com',
+  'instagr.am',
+  'www.instagr.am',
 ]);
+
+const INSTAGRAM_MEDIA_TYPES = new Set(['reel', 'reels', 'p', 'tv']);
+const INSTAGRAM_USERNAME_RE = /^[A-Za-z0-9._]{1,30}$/;
+const INSTAGRAM_CODE_RE = /^[A-Za-z0-9_-]{5,64}$/;
 
 const FACEBOOK_HOSTS = new Set([
   'facebook.com',
@@ -64,17 +70,42 @@ export function detectAndValidateUrl(rawInput: string): ClientValidationResult {
   }
 
   if (INSTAGRAM_HOSTS.has(host)) {
-    const lowerPath = `/${cleanPath.toLowerCase()}/`;
-    const isMediaPath =
-      lowerPath.startsWith('/reel/') ||
-      lowerPath.startsWith('/reels/') ||
-      lowerPath.startsWith('/p/') ||
-      lowerPath.startsWith('/tv/');
     const segments = cleanPath.split('/').filter(Boolean);
-    if (!isMediaPath || segments.length < 2) {
+    if (segments.length < 2) {
       return { valid: false, platform: 'instagram', errorCode: 'INVALID_VIDEO_URL' };
     }
-    return { valid: true, platform: 'instagram', errorCode: null };
+    const first = segments[0].toLowerCase();
+
+    // /reel/<code>, /reels/<code>, /p/<code>, /tv/<code>
+    if (INSTAGRAM_MEDIA_TYPES.has(first) && INSTAGRAM_CODE_RE.test(segments[1])) {
+      return { valid: true, platform: 'instagram', errorCode: null };
+    }
+
+    // /share/reel/<id> or /share/<id>
+    if (first === 'share') {
+      if (
+        segments.length >= 3 &&
+        ['reel', 'p', 'tv', 'video'].includes(segments[1].toLowerCase()) &&
+        INSTAGRAM_CODE_RE.test(segments[2])
+      ) {
+        return { valid: true, platform: 'instagram', errorCode: null };
+      }
+      if (INSTAGRAM_CODE_RE.test(segments[1])) {
+        return { valid: true, platform: 'instagram', errorCode: null };
+      }
+    }
+
+    // /<username>/reel/<code>, /<username>/p/<code>, etc.
+    if (
+      segments.length >= 3 &&
+      INSTAGRAM_USERNAME_RE.test(segments[0]) &&
+      INSTAGRAM_MEDIA_TYPES.has(segments[1].toLowerCase()) &&
+      INSTAGRAM_CODE_RE.test(segments[2])
+    ) {
+      return { valid: true, platform: 'instagram', errorCode: null };
+    }
+
+    return { valid: false, platform: 'instagram', errorCode: 'INVALID_VIDEO_URL' };
   }
 
   if (FACEBOOK_HOSTS.has(host)) {

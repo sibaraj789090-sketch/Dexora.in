@@ -417,10 +417,27 @@ export const TRANSLATIONS: Record<Language, TranslationStrings> = {
         'Unsupported link. Please paste a YouTube, Instagram Reel, or Facebook video link.',
       INVALID_VIDEO_URL:
         'Please paste a direct video or Reel link rather than a homepage or channel link.',
+      PRIVATE_VIDEO:
+        'This video is private and cannot be downloaded. Only publicly accessible videos you own or are authorized to save are supported.',
+      LOGIN_REQUIRED:
+        'This video requires a platform login, membership, or age verification. This tool does not bypass logins or account restrictions.',
+      INSTAGRAM_LOGIN_REQUIRED:
+        'Instagram restricted unauthenticated server access for this Reel (login or authorization required). This tool does not bypass Instagram login or access controls.',
+      NO_VIDEO_IN_POST:
+        'This link points to a photo or carousel post with no downloadable video stream.',
+      PLATFORM_RESTRICTED:
+        'The platform temporarily blocked automated access from this server IP (bot check or HTTP 403). Try another public video or retry later.',
+      PLATFORM_RATE_LIMITED:
+        'The source platform is temporarily rate-limiting requests from this server. Please wait a few minutes and try again.',
       ACCESS_RESTRICTED:
         'This video is private, age-restricted, or requires platform login. Only public or authorized videos can be downloaded.',
       DRM_OR_PAYWALL: 'This video is protected by DRM or a paywall and cannot be downloaded.',
-      VIDEO_UNAVAILABLE: 'This video could not be found or is no longer publicly available.',
+      VIDEO_UNAVAILABLE:
+        'This video could not be found, has no downloadable stream, or was removed from the platform.',
+      NO_PLAYABLE_FORMATS:
+        'No downloadable public video or audio formats were found for this link.',
+      UNSUPPORTED_URL:
+        'This link format is not supported. Please paste a direct public YouTube, Instagram Reel, or Facebook video URL.',
       LIVE_STREAM_UNSUPPORTED:
         'Active live streams cannot be downloaded. Try again after the stream ends.',
       SIZE_LIMIT_EXCEEDED:
@@ -429,13 +446,15 @@ export const TRANSLATIONS: Record<Language, TranslationStrings> = {
       RATE_LIMITED:
         'You have reached the temporary request limit. Please wait a moment and try again.',
       SERVER_BUSY: 'Several downloads are already running. Please try again in a few seconds.',
+      BACKEND_NOT_CONFIGURED:
+        'The Python Flask video backend is not connected to this deployment. Deploy the backend on Render and set VITE_API_BASE_URL in Vercel.',
       BACKEND_UNAVAILABLE:
         'The video processing server is starting up or temporarily unavailable. Please try again.',
       GEO_RESTRICTED: 'This video is restricted in the server region by the platform.',
       NETWORK_ERROR: 'Could not reach the server. Check your internet connection and try again.',
       CANCELLED: 'Download was cancelled.',
       EXTRACTION_FAILED:
-        'Unable to read formats from this link right now. Platform access limits may apply.',
+        'Could not extract downloadable formats from this video right now. Please try again later or test another public link.',
     },
   },
   hi: {
@@ -687,10 +706,25 @@ export const TRANSLATIONS: Record<Language, TranslationStrings> = {
         'यह प्लेटफ़ॉर्म समर्थित नहीं है। कृपया YouTube, Instagram Reel या Facebook वीडियो लिंक पेस्ट करें।',
       INVALID_VIDEO_URL:
         'कृपया होमपेज या चैनल के बजाय सीधे किसी वीडियो या Reel का लिंक पेस्ट करें।',
+      PRIVATE_VIDEO:
+        'यह वीडियो प्राइवेट है और इसे डाउनलोड नहीं किया जा सकता। केवल पब्लिक और अधिकृत वीडियो समर्थित हैं।',
+      LOGIN_REQUIRED:
+        'इस वीडियो के लिए लॉगिन, मेंबरशिप या आयु सत्यापन आवश्यक है। यह टूल लॉगिन या खाता प्रतिबंधों को बायपास नहीं करता।',
+      INSTAGRAM_LOGIN_REQUIRED:
+        'Instagram ने इस Reel के लिए बिना लॉगिन के सर्वर एक्सेस सीमित किया है। यह टूल Instagram लॉगिन या सुरक्षा प्रतिबंधों को बायपास नहीं करता।',
+      NO_VIDEO_IN_POST:
+        'यह लिंक किसी फ़ोटो या कैरोसेल पोस्ट का है जिसमें डाउनलोड योग्य वीडियो नहीं है।',
+      PLATFORM_RESTRICTED:
+        'प्लेटफ़ॉर्म ने इस सर्वर IP से स्वचालित अनुरोध को अस्थायी रूप से रोका है (बॉट जाँच या HTTP 403)। कृपया बाद में या किसी अन्य पब्लिक लिंक के साथ प्रयास करें।',
+      PLATFORM_RATE_LIMITED:
+        'स्रोत प्लेटफ़ॉर्म ने इस सर्वर के अनुरोधों पर अस्थायी सीमा लगाई है। कृपया कुछ मिनट बाद पुनः प्रयास करें।',
       ACCESS_RESTRICTED:
         'यह वीडियो प्राइवेट है या इसके लिए लॉगिन आवश्यक है। केवल पब्लिक या अधिकृत वीडियो ही डाउनलोड किए जा सकते हैं।',
       DRM_OR_PAYWALL: 'यह सामग्री DRM या पेवॉल द्वारा सुरक्षित है और इसे डाउनलोड नहीं किया जा सकता।',
-      VIDEO_UNAVAILABLE: 'यह वीडियो उपलब्ध नहीं है या हटा दिया गया है।',
+      VIDEO_UNAVAILABLE: 'यह वीडियो उपलब्ध नहीं है, हटा दिया गया है या इसमें कोई डाउनलोड योग्य वीडियो नहीं है।',
+      NO_PLAYABLE_FORMATS: 'इस लिंक के लिए कोई डाउनलोड योग्य पब्लिक वीडियो या ऑडियो फ़ॉर्मैट नहीं मिला।',
+      UNSUPPORTED_URL:
+        'यह लिंक फ़ॉर्मैट समर्थित नहीं है। कृपया सीधे किसी पब्लिक YouTube, Instagram Reel या Facebook वीडियो का लिंक पेस्ट करें।',
       LIVE_STREAM_UNSUPPORTED:
         'चलती हुई लाइव स्ट्रीम डाउनलोड नहीं की जा सकती। स्ट्रीम समाप्त होने के बाद प्रयास करें।',
       SIZE_LIMIT_EXCEEDED:
@@ -698,13 +732,15 @@ export const TRANSLATIONS: Record<Language, TranslationStrings> = {
       TIMEOUT: 'प्लेटफ़ॉर्म से संपर्क करने में अधिक समय लगा। कृपया कुछ देर बाद पुनः प्रयास करें।',
       RATE_LIMITED: 'आपने अस्थायी अनुरोध सीमा पूरी कर ली है। कृपया कुछ सेकंड प्रतीक्षा करें।',
       SERVER_BUSY: 'इस समय कई डाउनलोड चल रहे हैं। कृपया कुछ सेकंड बाद पुनः प्रयास करें।',
+      BACKEND_NOT_CONFIGURED:
+        'इस डिप्लॉयमेंट से Python Flask बैकएंड जुड़ा नहीं है। Render पर बैकएंड डिप्लॉय करें और Vercel में VITE_API_BASE_URL सेट करें।',
       BACKEND_UNAVAILABLE:
         'वीडियो प्रोसेसिंग सर्वर अभी उपलब्ध नहीं है। कृपया कुछ क्षण बाद प्रयास करें।',
       GEO_RESTRICTED: 'यह वीडियो इस सर्वर क्षेत्र में प्लेटफ़ॉर्म द्वारा प्रतिबंधित है।',
       NETWORK_ERROR: 'सर्वर से संपर्क नहीं हो सका। अपना इंटरनेट कनेक्शन जाँचें।',
       CANCELLED: 'डाउनलोड रद्द कर दिया गया।',
       EXTRACTION_FAILED:
-        'इस लिंक से वीडियो की जानकारी नहीं मिल सकी। प्लेटफ़ॉर्म प्रतिबंध लागू हो सकते हैं।',
+        'इस वीडियो के डाउनलोड फ़ॉर्मैट अभी प्राप्त नहीं हो सके। कृपया कुछ देर बाद पुनः प्रयास करें।',
     },
   },
 };

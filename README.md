@@ -122,18 +122,25 @@ npm run build
 
 ### 2. Run the Python Flask API with Gunicorn
 
-For production, run the Flask backend behind Gunicorn (use `--workers 1 --threads 8` so in-memory download job status stays consistent across polling requests, or back jobs with Redis if scaling horizontally):
+For production, run the Flask backend using the included `backend/gunicorn.conf.py` (uses `--workers 1 --threads 8` so in-memory download job status stays consistent across polling requests):
 
 ```bash
-gunicorn --chdir backend --bind 0.0.0.0:5001 --workers 1 --threads 8 --timeout 210 app:app
+gunicorn --chdir backend -c backend/gunicorn.conf.py app:app
 ```
 
-### 3. Serve the Frontend
+### 3. Production Architecture (Vercel Frontend + Render Backend)
 
-- **Single-Host Gateway**: Set `NODE_ENV=production` and run `npm start` (starts `server.ts`, serving `dist/` and proxying `/api/*` to Flask).
-- **Split Hosting (Nginx / Cloud Run / Render / Vercel)**:
-  1. Deploy `backend/` with `pip install -r backend/requirements.txt` and `ffmpeg` installed. Set `ALLOWED_ORIGINS=https://your-frontend-domain.com`.
-  2. Build `dist/` with `VITE_API_BASE_URL=https://your-api-domain.com npm run build` and deploy `dist/` to your static host.
+> **Why the `backend/` folder runs on Render instead of Vercel Serverless Functions:**
+> Vercel serverless functions impose short execution timeouts, small response payload caps, ephemeral stateless execution (breaking background progress polling), and do not bundle `ffmpeg` or Node.js alongside Python for `yt-dlp` stream merging and JS challenge solving.
+
+Keep the **React frontend on Vercel** and deploy the **`backend/` directory** on **Render** using the included `render.yaml` Blueprint and `backend/Dockerfile`. See **[DEPLOYMENT.md](./DEPLOYMENT.md)** for the full step-by-step guide:
+
+1. **Deploy `backend/` on Render** via `render.yaml` (`backend/Dockerfile` includes Python 3.12, `yt-dlp[default]`, `ffmpeg`, `nodejs`, and `gunicorn`).
+2. Set `ALLOWED_ORIGINS=https://your-project.vercel.app` on Render.
+3. Verify `GET https://your-render-service.onrender.com/health` returns `200 OK`.
+4. On **Vercel**, set `VITE_API_BASE_URL=https://your-render-service.onrender.com` and redeploy.
+
+Alternatively, for single-host deployment on a VPS/container, set `NODE_ENV=production` and run `npm start` (starts `server.ts`, serving `dist/` and proxying `/api/*` and `/health` to Flask).
 
 ---
 
@@ -141,7 +148,8 @@ gunicorn --chdir backend --bind 0.0.0.0:5001 --workers 1 --threads 8 --timeout 2
 
 | Method | Endpoint | Description |
 | --- | --- | --- |
-| `GET` | `/api/health` | Service status, max download size, supported platforms |
+| `GET` | `/health` | Render & container health check (service status, `yt-dlp`, `ffmpeg`, JS runtimes) |
+| `GET` | `/api/health` | Same health payload under `/api/*` |
 | `POST` | `/api/analyze` | Validate URL and return video metadata + available formats (`{ "url": "..." }`) |
 | `POST` | `/api/download` | Start a background download job (`{ "url": "...", "format_id": "..." }`) |
 | `GET` | `/api/jobs/<job_id>` | Poll download job progress and status |

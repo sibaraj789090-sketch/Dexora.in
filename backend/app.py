@@ -1,20 +1,30 @@
 """Flask API server for the Video Downloader application."""
 
+import logging
 import mimetypes
 import os
 import sys
+import time
+import uuid
 
 # Ensure backend directory is on sys.path whether run from root or backend/
 BACKEND_DIR = os.path.dirname(os.path.abspath(__file__))
 if BACKEND_DIR not in sys.path:
     sys.path.insert(0, BACKEND_DIR)
 
-from flask import Flask, Response, jsonify, request, stream_with_context
+from flask import Flask, Response, g, jsonify, request, stream_with_context
 from flask_cors import CORS
+from werkzeug.middleware.proxy_fix import ProxyFix
+import yt_dlp
 
 from config import Config
 from services.cleanup import TempStorageManager
-from services.downloader import DownloadServiceError, VideoDownloaderService
+from services.downloader import (
+    DownloadServiceError,
+    VideoDownloaderService,
+    detect_js_runtimes,
+    has_ffmpeg,
+)
 from services.rate_limiter import RateLimiter
 from services.url_validator import (
     UrlValidationError,
@@ -23,26 +33,54 @@ from services.url_validator import (
     validate_video_url,
 )
 
+logging.basicConfig(
+    level=getattr(logging, Config.LOG_LEVEL, logging.INFO),
+    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+)
+logger = logging.getLogger("video_downloader.api")
+
 
 def _client_ip() -> str:
-    forwarded = request.headers.get("X-Forwarded-For", "")
-    if forwarded:
-        first = forwarded.split(",")[0].strip()
+    """Resolve real client IP behind Render/Express reverse proxy."""
+    if request.access_route:
+        first = str(request.access_route[0]).strip()
         if first:
             return first
     return request.remote_addr or "unknown"
+
+
+def _health_payload() -> dict:
+    return {
+        "status": "ok",
+        "service": "video-downloader-api",
+        "environment": Config.ENV,
+        "yt_dlp_version": yt_dlp.version.__version__,
+        "ffmpeg_available": has_ffmpeg(),
+        "js_runtimes": list(detect_js_runtimes().keys()),
+        "max_download_size_mb": Config.MAX_DOWNLOAD_SIZE_MB,
+        "supported_platforms": ["youtube", "instagram", "facebook"],
+    }
 
 
 def create_app() -> Flask:
     app = Flask(__name__)
     app.config["MAX_CONTENT_LENGTH"] = 16 * 1024  # JSON API payloads never exceed 16 KB
 
+    # Trust 1 reverse-proxy hop (Render / Express local gateway) for client IP & scheme
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)  # type: ignore[method-assign]
+
     CORS(
         app,
-        resources={r"/api/*": {"origins": Config.ALLOWED_ORIGINS}},
+        resources={
+            r"/api/*": {"origins": Config.ALLOWED_ORIGINS},
+            r"/health": {"origins": Config.ALLOWED_ORIGINS},
+            r"/": {"origins": Config.ALLOWED_ORIGINS},
+        },
         methods=["GET", "POST", "DELETE", "OPTIONS"],
-        allow_headers=["Content-Type"],
-        expose_headers=["Content-Disposition", "Content-Length", "Retry-After"],
+        allow_headers=["Content-Type", "Accept"],
+        expose_headers=["Content-Disposition", "Content-Length", "Retry-After", "X-Request-Id"],
+        supports_credentials=False,
+        max_age=600,
     )
 
     temp_manager = TempStorageManager(
@@ -64,22 +102,66 @@ def create_app() -> Flask:
         window_seconds=Config.RATE_LIMIT_WINDOW_SECONDS,
     )
 
+    js_runtimes = detect_js_runtimes()
+    configured_origins_summary = [
+        o.pattern if hasattr(o, "pattern") else str(o) for o in Config.ALLOWED_ORIGINS
+    ]
+    logger.info(
+        "Initialized Flask API (env=%s, python=%s, yt-dlp=%s, ffmpeg=%s, js_runtimes=%s, cors_origins=%d)",
+        Config.ENV,
+        sys.executable,
+        yt_dlp.version.__version__,
+        has_ffmpeg(),
+        list(js_runtimes.keys()),
+        len(configured_origins_summary),
+    )
+
+    @app.before_request
+    def _track_request_start() -> None:
+        g.request_start = time.monotonic()
+        g.request_id = uuid.uuid4().hex[:12]
+
     @app.after_request
-    def _security_headers(response: Response) -> Response:
+    def _security_headers_and_logging(response: Response) -> Response:
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
         response.headers.setdefault("Cache-Control", "no-store")
+        req_id = getattr(g, "request_id", None)
+        if req_id:
+            response.headers["X-Request-Id"] = req_id
+
+        started = getattr(g, "request_start", None)
+        elapsed_ms = round((time.monotonic() - started) * 1000, 1) if started else 0.0
+        if request.path not in ("/health", "/api/health") or response.status_code >= 400:
+            logger.info(
+                "[req=%s] %s %s -> %s (%.1fms) ip=%s",
+                req_id or "-",
+                request.method,
+                request.path,
+                response.status_code,
+                elapsed_ms,
+                _client_ip(),
+            )
         return response
 
-    @app.get("/api/health")
-    def health():
+    @app.get("/")
+    def root_status():
         return jsonify(
             {
+                "service": "video-downloader-api",
                 "status": "ok",
-                "max_download_size_mb": Config.MAX_DOWNLOAD_SIZE_MB,
-                "supported_platforms": ["youtube", "instagram", "facebook"],
+                "health": "/health",
+                "api_health": "/api/health",
             }
-        )
+        ), 200
+
+    @app.get("/health")
+    def health_root():
+        return jsonify({"status": "healthy", "service": "video-downloader-api"}), 200
+
+    @app.get("/api/health")
+    def health_api():
+        return jsonify(_health_payload()), 200
 
     @app.post("/api/analyze")
     def analyze():
@@ -108,6 +190,7 @@ def create_app() -> Flask:
         except DownloadServiceError as err:
             return jsonify({"code": err.code, "error": err.message}), err.http_status
         except Exception:
+            logger.exception("Unexpected error during /api/analyze")
             return (
                 jsonify(
                     {
@@ -146,6 +229,7 @@ def create_app() -> Flask:
         except DownloadServiceError as err:
             return jsonify({"code": err.code, "error": err.message}), err.http_status
         except Exception:
+            logger.exception("Unexpected error during /api/download")
             return (
                 jsonify(
                     {
@@ -186,6 +270,7 @@ def create_app() -> Flask:
         except DownloadServiceError as err:
             return jsonify({"code": err.code, "error": err.message}), err.http_status
         except Exception:
+            logger.exception("Unexpected error preparing download file")
             return (
                 jsonify(
                     {
@@ -226,6 +311,10 @@ def create_app() -> Flask:
         downloader.cancel_or_cleanup_job(valid_id)
         return jsonify({"status": "cleaned"}), 200
 
+    @app.errorhandler(400)
+    def bad_request(_exc):
+        return jsonify({"code": "INVALID_REQUEST", "error": "Invalid request."}), 400
+
     @app.errorhandler(404)
     def not_found(_exc):
         return jsonify({"code": "NOT_FOUND", "error": "Endpoint not found."}), 404
@@ -240,6 +329,7 @@ def create_app() -> Flask:
 
     @app.errorhandler(500)
     def internal_error(_exc):
+        logger.exception("Unhandled 500 error in Flask API")
         return (
             jsonify(
                 {

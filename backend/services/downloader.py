@@ -2,6 +2,7 @@
 
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
 from dataclasses import dataclass, field
+import logging
 import os
 import re
 import shutil
@@ -15,6 +16,8 @@ import yt_dlp
 from config import Config
 from services.cleanup import TempStorageManager
 from services.url_validator import ValidatedUrl
+
+logger = logging.getLogger("video_downloader.ytdlp")
 
 
 class DownloadServiceError(Exception):
@@ -39,21 +42,46 @@ class _FileTooLargeError(Exception):
     pass
 
 
-class _QuietLogger:
-    """Suppresses yt-dlp stdout/stderr leaks while capturing last error line internally."""
+class _CapturingLogger:
+    """Captures yt-dlp warnings/errors into server logs and memory for accurate error classification."""
+
+    def __init__(self, context: str):
+        self.context = context
+        self.warnings: list[str] = []
+        self.errors: list[str] = []
 
     def debug(self, msg: str) -> None:
         pass
 
     def warning(self, msg: str) -> None:
-        pass
+        cleaned = str(msg).strip()
+        if cleaned:
+            if len(self.warnings) < 20:
+                self.warnings.append(cleaned)
+            logger.warning("[yt-dlp:%s] %s", self.context, cleaned)
 
     def error(self, msg: str) -> None:
-        pass
+        cleaned = str(msg).strip()
+        if cleaned:
+            if len(self.errors) < 20:
+                self.errors.append(cleaned)
+            logger.error("[yt-dlp:%s] %s", self.context, cleaned)
 
 
-def _has_ffmpeg() -> bool:
+def has_ffmpeg() -> bool:
     return shutil.which("ffmpeg") is not None
+
+
+def detect_js_runtimes() -> dict[str, dict[str, str]]:
+    """Detect installed JS runtimes (Node.js / Deno) for yt-dlp challenge solving."""
+    runtimes: dict[str, dict[str, str]] = {}
+    node_path = shutil.which("node")
+    if node_path:
+        runtimes["node"] = {"path": node_path}
+    deno_path = shutil.which("deno")
+    if deno_path:
+        runtimes["deno"] = {"path": deno_path}
+    return runtimes
 
 
 def _sanitize_filename(title: str, ext: str) -> str:
@@ -78,59 +106,205 @@ def _safe_thumbnail_url(raw: Any) -> str | None:
     return None
 
 
-def _classify_ytdlp_error(exc: Exception) -> DownloadServiceError:
-    """Map raw yt-dlp exceptions to safe, human-readable error codes."""
-    raw = str(exc).lower()
+def _classify_ytdlp_error(
+    exc: Exception,
+    captured_errors: list[str] | None = None,
+) -> DownloadServiceError:
+    """Map raw yt-dlp error output to distinct, accurate, user-friendly error responses."""
+    combined_parts = [str(exc)]
+    if captured_errors:
+        combined_parts.extend(captured_errors)
+    raw = " | ".join(combined_parts).lower()
 
+    # 1. Upstream platform rate limiting
+    if any(
+        token in raw
+        for token in (
+            "http error 429",
+            "too many requests",
+            "rate-limit reached",
+            "rate limit",
+            "please wait a few minutes before you try again",
+        )
+    ):
+        return DownloadServiceError(
+            "PLATFORM_RATE_LIMITED",
+            "The source platform is temporarily rate-limiting requests from this server. Please wait a few minutes and try again.",
+            http_status=429,
+        )
+
+    # 2. Anti-bot / automated datacenter IP challenge (distinct from private/login videos)
+    if any(
+        token in raw
+        for token in (
+            "confirm you're not a bot",
+            "confirm you\u2019re not a bot",
+            "not a bot",
+            "captcha",
+            "po_token",
+            "bot detection",
+        )
+    ):
+        return DownloadServiceError(
+            "PLATFORM_RESTRICTED",
+            "The platform temporarily blocked automated access from this server IP (bot verification challenge). Try another public link or retry later.",
+            http_status=403,
+        )
+
+    # 3. Private videos / accounts
     if any(
         token in raw
         for token in (
             "private video",
-            "sign in",
-            "login required",
-            "log in",
-            "cookies",
-            "authentication",
-            "registered users",
-            "members-only",
-            "age-restricted",
-            "confirm your age",
-            "requested content is not available",
-            "rate-limit reached or login required",
+            "this video is private",
+            "only available to friends",
+            "account is private",
+            "private account",
         )
     ):
         return DownloadServiceError(
-            "ACCESS_RESTRICTED",
-            "This video is private, age-restricted, or requires platform login. Only public or authorized videos can be downloaded.",
+            "PRIVATE_VIDEO",
+            "This video is private and cannot be downloaded. Only publicly accessible videos you own or are authorized to save are supported.",
             http_status=403,
         )
 
-    if any(token in raw for token in ("drm", "paywall", "purchase", "rental", "premium")):
+    # 4. Instagram-specific server access restriction / login gate
+    if any(
+        token in raw
+        for token in (
+            "empty media response",
+            "instagram api is not granting access",
+            "checkpoint_required",
+            "login_required",
+            "http error 401",
+        )
+    ):
+        return DownloadServiceError(
+            "INSTAGRAM_LOGIN_REQUIRED",
+            "Instagram restricted unauthenticated server access for this Reel (login or authorization required). This tool does not bypass Instagram login or access controls.",
+            http_status=403,
+        )
+
+    # 5. Photo or carousel post with no video stream
+    if any(
+        token in raw
+        for token in (
+            "there is no video in this post",
+            "post is an image",
+        )
+    ):
+        return DownloadServiceError(
+            "NO_VIDEO_IN_POST",
+            "This link points to a photo or carousel post with no downloadable video stream.",
+            http_status=400,
+        )
+
+    # 6. Login / account / age-restricted / members-only videos
+    if any(
+        token in raw
+        for token in (
+            "login required",
+            "log in to",
+            "sign in to",
+            "registered users",
+            "members-only",
+            "join this channel",
+            "age-restricted",
+            "confirm your age",
+            "inappropriate for some users",
+            "authentication",
+            "cookies are needed",
+            "use --cookies",
+            "requested content is not available",
+        )
+    ):
+        return DownloadServiceError(
+            "LOGIN_REQUIRED",
+            "This video requires a platform login, membership, or age verification. This tool does not bypass logins or account restrictions.",
+            http_status=403,
+        )
+
+    # 7. DRM or paywalled media
+    if any(
+        token in raw
+        for token in (
+            "drm",
+            "paywall",
+            "requires payment",
+            "purchase",
+            "rental",
+            "premium",
+        )
+    ):
         return DownloadServiceError(
             "DRM_OR_PAYWALL",
             "This content is protected by DRM or a paywall and cannot be downloaded.",
             http_status=403,
         )
 
+    # 8. Region / geo-blocked videos
+    if any(
+        token in raw
+        for token in (
+            "not available in your country",
+            "geo-restricted",
+            "geo restricted",
+            "blocked it in your country",
+            "uploader has not made this video available in your country",
+        )
+    ):
+        return DownloadServiceError(
+            "GEO_RESTRICTED",
+            "This video is region-restricted by the platform and cannot be accessed from this server location.",
+            http_status=403,
+        )
+
+    # 9. Deleted / missing / non-video posts
     if any(
         token in raw
         for token in (
             "video unavailable",
+            "this video is unavailable",
             "not available",
-            "removed",
+            "has been removed",
+            "removed by the uploader",
             "deleted",
             "does not exist",
-            "404",
+            "http error 404",
             "no video formats found",
-            "there is no video in this post",
+            "requested format is not available",
         )
     ):
         return DownloadServiceError(
             "VIDEO_UNAVAILABLE",
-            "This video could not be found or is no longer publicly available on the platform.",
+            "This video could not be found, has no downloadable video stream, or was removed from the platform.",
             http_status=404,
         )
 
+    # 8. Unsupported URL or extractor failure
+    if any(
+        token in raw
+        for token in (
+            "unsupported url",
+            "no suitable extractor",
+            "unable to extract",
+        )
+    ):
+        return DownloadServiceError(
+            "UNSUPPORTED_URL",
+            "This URL is not a supported video or Reel link. Please check the link and try again.",
+            http_status=400,
+        )
+
+    # 9. Platform HTTP 403 / generic platform restriction
+    if "http error 403" in raw or "forbidden" in raw:
+        return DownloadServiceError(
+            "PLATFORM_RESTRICTED",
+            "The platform rejected this request (HTTP 403). Platform access restrictions may apply to this link.",
+            http_status=403,
+        )
+
+    # 10. Timeouts
     if any(token in raw for token in ("timed out", "timeout")):
         return DownloadServiceError(
             "TIMEOUT",
@@ -138,23 +312,30 @@ def _classify_ytdlp_error(exc: Exception) -> DownloadServiceError:
             http_status=504,
         )
 
-    if any(token in raw for token in ("unsupported url", "unable to extract")):
-        return DownloadServiceError(
-            "UNSUPPORTED_URL",
-            "This link format could not be processed. Please make sure it points to a public YouTube, Instagram Reel, or Facebook video.",
-            http_status=400,
+    # 11. Upstream network or 5xx errors
+    if any(
+        token in raw
+        for token in (
+            "connection reset",
+            "connection refused",
+            "temporary failure in name resolution",
+            "name or service not known",
+            "ssl",
+            "http error 500",
+            "http error 502",
+            "http error 503",
+            "http error 504",
         )
-
-    if any(token in raw for token in ("geo", "country", "region")):
+    ):
         return DownloadServiceError(
-            "GEO_RESTRICTED",
-            "This video is region-restricted by the platform and cannot be accessed from this server.",
-            http_status=403,
+            "NETWORK_ERROR",
+            "Could not reach the source platform right now due to a network or upstream server issue. Please retry shortly.",
+            http_status=502,
         )
 
     return DownloadServiceError(
         "EXTRACTION_FAILED",
-        "Unable to fetch video details from the platform right now. Platform restrictions may apply.",
+        "Could not extract downloadable formats from this video right now. Please try again later or test a different public link.",
         http_status=502,
     )
 
@@ -186,25 +367,19 @@ def _estimate_size(fmt: dict[str, Any], duration: float | None) -> int | None:
 
 
 def _normalize_formats(info: dict[str, Any], max_bytes: int) -> list[dict[str, Any]]:
-    """Build a clean, deduplicated list of video and audio download options."""
+    """Build a clean, deduplicated list of real video and audio download options."""
     raw_formats = info.get("formats") or []
     duration = info.get("duration")
-    ffmpeg_ok = _has_ffmpeg()
+    ffmpeg_ok = has_ffmpeg()
 
     best_audio_by_ext: dict[str, dict[str, Any]] = {}
     best_audio_overall: dict[str, Any] | None = None
 
     for fmt in raw_formats:
-        if not isinstance(fmt, dict):
-            continue
-        if fmt.get("has_drm"):
+        if not isinstance(fmt, dict) or fmt.get("has_drm"):
             continue
         vcodec = fmt.get("vcodec")
         acodec = fmt.get("acodec")
-        protocol = (fmt.get("protocol") or "").lower()
-        if "m3u8" in protocol or "dash" in protocol:
-            # Prefer non-fragmented when possible, but keep fallback if needed
-            pass
 
         if (not vcodec or vcodec == "none") and acodec and acodec != "none":
             abr = float(fmt.get("abr") or fmt.get("tbr") or 0)
@@ -217,7 +392,6 @@ def _normalize_formats(info: dict[str, Any], max_bytes: int) -> list[dict[str, A
             ):
                 best_audio_overall = fmt
 
-    # Prefer m4a audio for mp4 merges
     merge_audio = best_audio_by_ext.get("m4a") or best_audio_overall
     merge_audio_id = merge_audio.get("format_id") if merge_audio else None
     merge_audio_size = _estimate_size(merge_audio, duration) if merge_audio else 0
@@ -226,14 +400,17 @@ def _normalize_formats(info: dict[str, Any], max_bytes: int) -> list[dict[str, A
     fallback_video_options: list[dict[str, Any]] = []
 
     for fmt in raw_formats:
-        if not isinstance(fmt, dict):
-            continue
-        if fmt.get("has_drm"):
+        if not isinstance(fmt, dict) or fmt.get("has_drm"):
             continue
         vcodec = fmt.get("vcodec")
         acodec = fmt.get("acodec")
         fmt_id = fmt.get("format_id")
         if not fmt_id:
+            continue
+
+        # Ignore storyboard / image-only pseudo-formats
+        ext = (fmt.get("ext") or "mp4").lower()
+        if ext in ("mhtml", "jpg", "jpeg", "png", "webp", "vtt", "srt"):
             continue
 
         has_video = bool(vcodec and vcodec != "none")
@@ -242,11 +419,9 @@ def _normalize_formats(info: dict[str, Any], max_bytes: int) -> list[dict[str, A
             continue
 
         height = fmt.get("height")
-        ext = (fmt.get("ext") or "mp4").lower()
         fps = fmt.get("fps")
         v_size = _estimate_size(fmt, duration)
 
-        # Skip video-only formats if ffmpeg is not available to merge audio
         needs_merge = not has_audio
         if needs_merge and not (ffmpeg_ok and merge_audio_id):
             continue
@@ -257,7 +432,6 @@ def _normalize_formats(info: dict[str, Any], max_bytes: int) -> list[dict[str, A
         if v_size is not None:
             effective_size = v_size + (merge_audio_size or 0) if needs_merge else v_size
 
-        # Score candidate to pick the cleanest stream per resolution height
         is_mp4 = 1 if effective_ext == "mp4" else 0
         is_h264 = 1 if "avc" in str(vcodec).lower() or "h264" in str(vcodec).lower() else 0
         is_progressive = 1 if not needs_merge else 0
@@ -280,7 +454,6 @@ def _normalize_formats(info: dict[str, Any], max_bytes: int) -> list[dict[str, A
 
         if isinstance(height, (int, float)) and height > 0:
             h_key = int(height)
-            # Keep sensible resolutions (up to 2160p, ignore tiny 144p thumbnails unless nothing else)
             existing = video_by_height.get(h_key)
             if existing is None or option["_score"] > existing["_score"]:
                 video_by_height[h_key] = option
@@ -293,7 +466,6 @@ def _normalize_formats(info: dict[str, Any], max_bytes: int) -> list[dict[str, A
         reverse=True,
     )
 
-    # Filter out 144p if higher qualities are available
     if len(video_options) > 2:
         filtered = [v for v in video_options if v["height"] >= 240]
         if filtered:
@@ -304,14 +476,14 @@ def _normalize_formats(info: dict[str, Any], max_bytes: int) -> list[dict[str, A
             fallback_video_options, key=lambda x: x["_score"], reverse=True
         )[:3]
 
-    if not video_options:
-        # Provide a clean best-available option when the platform returns a single unnamed stream
+    # Single-stream fallback ONLY when yt-dlp actually returned a direct playable stream URL
+    if not video_options and info.get("url") and not info.get("has_drm"):
         video_options = [
             {
-                "format_id": "best",
+                "format_id": str(info.get("format_id") or "best"),
                 "kind": "video",
-                "quality": "Best Available",
-                "height": 0,
+                "quality": _quality_label(info.get("height"), info.get("format_note")),
+                "height": int(info["height"]) if isinstance(info.get("height"), (int, float)) else 0,
                 "ext": (info.get("ext") or "mp4").lower(),
                 "filesize": _estimate_size(info, duration),
                 "fps": None,
@@ -333,7 +505,9 @@ def _normalize_formats(info: dict[str, Any], max_bytes: int) -> list[dict[str, A
             continue
         seen_audio_ids.add(fid)
         abr = candidate.get("abr") or candidate.get("tbr")
-        bitrate_label = f"{int(round(abr))} kbps" if isinstance(abr, (int, float)) and abr > 0 else "Standard"
+        bitrate_label = (
+            f"{int(round(abr))} kbps" if isinstance(abr, (int, float)) and abr > 0 else "Standard"
+        )
         a_size = _estimate_size(candidate, duration)
         a_ext = (candidate.get("ext") or "m4a").lower()
         audio_options.append(
@@ -415,11 +589,11 @@ class VideoDownloaderService:
                 if job.status in ("queued", "downloading", "merging")
             }
 
-    def _base_ydl_opts(self) -> dict[str, Any]:
-        return {
+    def _base_ydl_opts(self, ydl_logger: _CapturingLogger) -> dict[str, Any]:
+        opts: dict[str, Any] = {
             "quiet": True,
-            "no_warnings": True,
-            "logger": _QuietLogger(),
+            "no_warnings": False,
+            "logger": ydl_logger,
             "noplaylist": True,
             "socket_timeout": Config.SOCKET_TIMEOUT_SECONDS,
             "retries": 2,
@@ -430,13 +604,19 @@ class VideoDownloaderService:
             "cachedir": False,
             "max_filesize": Config.MAX_DOWNLOAD_SIZE_BYTES,
         }
+        js_runtimes = detect_js_runtimes()
+        if js_runtimes:
+            opts["js_runtimes"] = js_runtimes
+        return opts
 
     def analyze_video(self, validated: ValidatedUrl) -> dict[str, Any]:
         """Extract metadata and available formats with a strict timeout."""
+        ydl_logger = _CapturingLogger(context=f"analyze:{validated.platform}")
 
         def _extract() -> dict[str, Any]:
-            opts = self._base_ydl_opts()
+            opts = self._base_ydl_opts(ydl_logger)
             opts["skip_download"] = True
+            logger.info("Analyzing %s URL via yt-dlp %s", validated.platform, yt_dlp.version.__version__)
             with yt_dlp.YoutubeDL(opts) as ydl:
                 info = ydl.extract_info(validated.normalized_url, download=False)
                 if not isinstance(info, dict):
@@ -461,6 +641,7 @@ class VideoDownloaderService:
             info = future.result(timeout=Config.ANALYZE_TIMEOUT_SECONDS)
         except FuturesTimeoutError:
             future.cancel()
+            logger.error("Analysis timed out after %ss for platform=%s", Config.ANALYZE_TIMEOUT_SECONDS, validated.platform)
             raise DownloadServiceError(
                 "TIMEOUT",
                 "Analyzing this link timed out. Please try again in a moment.",
@@ -469,7 +650,8 @@ class VideoDownloaderService:
         except DownloadServiceError:
             raise
         except Exception as exc:
-            raise _classify_ytdlp_error(exc)
+            logger.error("yt-dlp analysis failed (%s): %s", type(exc).__name__, str(exc))
+            raise _classify_ytdlp_error(exc, ydl_logger.errors)
 
         if info.get("is_live"):
             raise DownloadServiceError(
@@ -479,6 +661,18 @@ class VideoDownloaderService:
             )
 
         formats = _normalize_formats(info, Config.MAX_DOWNLOAD_SIZE_BYTES)
+        if not formats:
+            logger.warning(
+                "No downloadable non-DRM formats returned for platform=%s (warnings=%s)",
+                validated.platform,
+                ydl_logger.warnings[:3],
+            )
+            raise DownloadServiceError(
+                "NO_PLAYABLE_FORMATS",
+                "No downloadable public video or audio formats were returned for this link.",
+                http_status=404,
+            )
+
         duration = info.get("duration")
 
         return {
@@ -533,7 +727,7 @@ class VideoDownloaderService:
 
     def _run_download_job(self, job: DownloadJob) -> None:
         start_time = time.monotonic()
-        job_dir: str | None = None
+        ydl_logger = _CapturingLogger(context=f"download:{job.job_id[:8]}")
 
         try:
             job_dir = self.temp_manager.create_job_dir(job.job_id)
@@ -585,7 +779,7 @@ class VideoDownloaderService:
                         job.progress = 99.0
                         job.updated_at = time.time()
 
-            opts = self._base_ydl_opts()
+            opts = self._base_ydl_opts(ydl_logger)
             opts.update(
                 {
                     "format": job.format_id,
@@ -595,7 +789,7 @@ class VideoDownloaderService:
                     "restrictfilenames": True,
                 }
             )
-            if "+" in job.format_id and _has_ffmpeg():
+            if "+" in job.format_id and has_ffmpeg():
                 opts["merge_output_format"] = "mp4"
 
             with self._lock:
@@ -608,7 +802,6 @@ class VideoDownloaderService:
             if job._cancel_requested:
                 raise _JobCancelledError()
 
-            # Locate the final downloaded file strictly inside job_dir
             candidates = [
                 os.path.join(job_dir, name)
                 for name in os.listdir(job_dir)
@@ -623,7 +816,6 @@ class VideoDownloaderService:
                     http_status=500,
                 )
 
-            # Pick the largest finalized output file (in case intermediate files remained)
             final_path = max(candidates, key=lambda p: os.path.getsize(p))
             confined_path = self.temp_manager.ensure_confined_path(final_path)
             final_size = os.path.getsize(confined_path)
@@ -666,6 +858,7 @@ class VideoDownloaderService:
 
         except _JobTimeoutError:
             self.temp_manager.remove_job_dir(job.job_id)
+            logger.error("Download job %s timed out after %ss", job.job_id[:8], Config.DOWNLOAD_TIMEOUT_SECONDS)
             with self._lock:
                 job.status = "error"
                 job.error_code = "TIMEOUT"
@@ -695,7 +888,7 @@ class VideoDownloaderService:
 
         except Exception as exc:
             self.temp_manager.remove_job_dir(job.job_id)
-            # Detect yt-dlp max_filesize abort message cleanly
+            logger.error("Download job %s failed (%s): %s", job.job_id[:8], type(exc).__name__, str(exc))
             raw = str(exc).lower()
             if "file is larger than max-filesize" in raw or "max-filesize" in raw:
                 err = DownloadServiceError(
@@ -704,7 +897,7 @@ class VideoDownloaderService:
                     http_status=413,
                 )
             else:
-                err = _classify_ytdlp_error(exc)
+                err = _classify_ytdlp_error(exc, ydl_logger.errors)
             with self._lock:
                 job.status = "error"
                 job.error_code = err.code

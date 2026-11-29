@@ -21,6 +21,8 @@ INSTAGRAM_HOSTS = frozenset({
     "instagram.com",
     "www.instagram.com",
     "m.instagram.com",
+    "instagr.am",
+    "www.instagr.am",
 })
 
 FACEBOOK_HOSTS = frozenset({
@@ -39,6 +41,9 @@ FORMAT_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_+\-/]{0,63}$")
 JOB_ID_RE = re.compile(
     r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
 )
+INSTAGRAM_MEDIA_TYPES = frozenset({"reel", "reels", "p", "tv"})
+INSTAGRAM_USERNAME_RE = re.compile(r"^[A-Za-z0-9._]{1,30}$")
+INSTAGRAM_CODE_RE = re.compile(r"^[A-Za-z0-9_-]{5,64}$")
 
 
 class UrlValidationError(ValueError):
@@ -121,20 +126,79 @@ def _assert_public_hostname(hostname: str) -> None:
             )
 
 
-def _validate_platform_path(platform: str, hostname: str, path: str, query: str) -> None:
-    """Verify the URL path points to a video/reel resource rather than a generic homepage."""
+def _normalize_instagram_url(path: str) -> str:
+    """Validate and canonicalize Instagram Reel/Post/TV and share URLs."""
+    segments = [seg for seg in (path or "").split("/") if seg]
+    if len(segments) < 2:
+        raise UrlValidationError(
+            "INVALID_VIDEO_URL",
+            "Please paste a direct Instagram Reel or public video post link (for example, instagram.com/reel/...).",
+        )
+
+    first = segments[0].lower()
+
+    # Standard format: /reel/<shortcode>, /reels/<shortcode>, /p/<shortcode>, /tv/<shortcode>
+    if first in INSTAGRAM_MEDIA_TYPES:
+        code = segments[1]
+        if not INSTAGRAM_CODE_RE.match(code):
+            raise UrlValidationError(
+                "INVALID_VIDEO_URL",
+                "This Instagram Reel link appears incomplete.",
+            )
+        canonical_type = "reel" if first == "reels" else first
+        return f"https://www.instagram.com/{canonical_type}/{code}/"
+
+    # Mobile share links: /share/reel/<id> or /share/<id>
+    if first == "share":
+        if len(segments) >= 3 and segments[1].lower() in ("reel", "p", "tv", "video"):
+            share_id = segments[2]
+            if not INSTAGRAM_CODE_RE.match(share_id):
+                raise UrlValidationError(
+                    "INVALID_VIDEO_URL",
+                    "This Instagram share link appears incomplete.",
+                )
+            return f"https://www.instagram.com/share/{segments[1].lower()}/{share_id}/"
+        share_id = segments[1]
+        if not INSTAGRAM_CODE_RE.match(share_id):
+            raise UrlValidationError(
+                "INVALID_VIDEO_URL",
+                "This Instagram share link appears incomplete.",
+            )
+        return f"https://www.instagram.com/share/{share_id}/"
+
+    # Username-prefixed links: /<username>/reel/<shortcode>, /<username>/p/<shortcode>, etc.
+    if len(segments) >= 3 and segments[1].lower() in INSTAGRAM_MEDIA_TYPES:
+        username = segments[0]
+        media_type = segments[1].lower()
+        code = segments[2]
+        if not INSTAGRAM_USERNAME_RE.match(username) or not INSTAGRAM_CODE_RE.match(code):
+            raise UrlValidationError(
+                "INVALID_VIDEO_URL",
+                "This Instagram Reel link appears incomplete.",
+            )
+        canonical_type = "reel" if media_type == "reels" else media_type
+        return f"https://www.instagram.com/{canonical_type}/{code}/"
+
+    raise UrlValidationError(
+        "INVALID_VIDEO_URL",
+        "Please paste a direct Instagram Reel or public video post link (for example, instagram.com/reel/...).",
+    )
+
+
+def _validate_platform_path(platform: str, hostname: str, path: str, query: str) -> str | None:
+    """Verify the URL path points to a video/reel resource rather than a generic homepage.
+    Returns an optional canonical URL override (used for Instagram).
+    """
     clean_path = (path or "").strip("/")
 
     if platform == "youtube":
         if hostname == "youtu.be":
-            if not clean_path or "/" in clean_path.split("?")[0]:
-                # Allow /<id>
-                if not clean_path:
-                    raise UrlValidationError(
-                        "INVALID_VIDEO_URL",
-                        "Please paste a specific YouTube video or Shorts link.",
-                    )
-            return
+            if not clean_path:
+                raise UrlValidationError(
+                    "INVALID_VIDEO_URL",
+                    "Please paste a specific YouTube video or Shorts link.",
+                )
+            return None
         if clean_path in ("", "feed", "channel", "results", "playlist"):
             raise UrlValidationError(
                 "INVALID_VIDEO_URL",
@@ -145,23 +209,10 @@ def _validate_platform_path(platform: str, hostname: str, path: str, query: str)
                 "INVALID_VIDEO_URL",
                 "This YouTube link is missing a video ID.",
             )
-        return
+        return None
 
     if platform == "instagram":
-        lower_path = f"/{clean_path.lower()}/"
-        allowed_prefixes = ("/reel/", "/reels/", "/p/", "/tv/")
-        if not any(lower_path.startswith(prefix) for prefix in allowed_prefixes):
-            raise UrlValidationError(
-                "INVALID_VIDEO_URL",
-                "Please paste a direct Instagram Reel or public video post link (for example, instagram.com/reel/...).",
-            )
-        parts = [p for p in clean_path.split("/") if p]
-        if len(parts) < 2:
-            raise UrlValidationError(
-                "INVALID_VIDEO_URL",
-                "This Instagram Reel link appears incomplete.",
-            )
-        return
+        return _normalize_instagram_url(path)
 
     if platform == "facebook":
         if hostname in ("fb.watch", "www.fb.watch"):
@@ -170,7 +221,7 @@ def _validate_platform_path(platform: str, hostname: str, path: str, query: str)
                     "INVALID_VIDEO_URL",
                     "This Facebook short link appears incomplete.",
                 )
-            return
+            return None
         if not clean_path:
             raise UrlValidationError(
                 "INVALID_VIDEO_URL",
@@ -191,6 +242,8 @@ def _validate_platform_path(platform: str, hostname: str, path: str, query: str)
                 "INVALID_VIDEO_URL",
                 "Please paste a direct Facebook video or Reel link (for example, facebook.com/reel/... or fb.watch/...).",
             )
+
+    return None
 
 
 def validate_video_url(raw_url: str, resolve_dns: bool = True) -> ValidatedUrl:
@@ -247,13 +300,17 @@ def validate_video_url(raw_url: str, resolve_dns: bool = True) -> ValidatedUrl:
     else:
         platform = "facebook"
 
-    _validate_platform_path(platform, hostname, parsed.path, parsed.query)
+    canonical_override = _validate_platform_path(platform, hostname, parsed.path, parsed.query)
 
     if resolve_dns:
         _assert_public_hostname(hostname)
+        if canonical_override:
+            canonical_host = (urlparse(canonical_override).hostname or "").lower().rstrip(".")
+            if canonical_host and canonical_host != hostname:
+                _assert_public_hostname(canonical_host)
 
     # Enforce https normalization
-    normalized = parsed._replace(scheme="https", fragment="").geturl()
+    normalized = canonical_override or parsed._replace(scheme="https", fragment="").geturl()
     return ValidatedUrl(
         normalized_url=normalized,
         platform=platform,
