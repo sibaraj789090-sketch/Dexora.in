@@ -23,20 +23,32 @@ def _bool_env(name: str, default: bool = False) -> bool:
     return raw in ("1", "true", "yes", "on")
 
 
+CORE_PRODUCTION_ORIGINS: tuple[str, ...] = (
+    "https://dexora-in.vercel.app",
+    "https://dexora-in-git-main-ludo-team1.vercel.app",
+    "https://dexora.in",
+    "https://www.dexora.in",
+    "https://ais-pre-tnrtdncjdulzg4tipxogow-645792423999.asia-southeast1.run.app",
+)
+
+LOCAL_DEV_ORIGINS: tuple[str, ...] = (
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+)
+
+
 def _parse_origins() -> list[str | re.Pattern[str]]:
-    """Build explicit CORS origin list (and optional regex) without unsafe wildcards."""
-    default_origins = (
-        "https://dexora-in.vercel.app,"
-        "https://dexora-in-git-main-ludo-team1.vercel.app,"
-        "http://localhost:3000,"
-        "http://127.0.0.1:3000,"
-        "http://localhost:5173,"
-        "http://127.0.0.1:5173"
-    )
-    raw_list = os.environ.get("ALLOWED_ORIGINS", default_origins)
+    """Build explicit CORS origin list (and optional scoped regex) without unsafe wildcards."""
+    raw_list = os.environ.get("ALLOWED_ORIGINS", "")
     frontend_url = os.environ.get("FRONTEND_URL", "").strip()
 
-    candidates = raw_list.split(",")
+    candidates: list[str] = list(CORE_PRODUCTION_ORIGINS)
+    if os.environ.get("FLASK_ENV", "production").strip().lower() != "production" or not os.environ.get("RENDER"):
+        candidates.extend(LOCAL_DEV_ORIGINS)
+    if raw_list.strip():
+        candidates.extend(raw_list.split(","))
     if frontend_url:
         candidates.append(frontend_url)
 

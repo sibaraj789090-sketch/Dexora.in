@@ -5,6 +5,7 @@ import mimetypes
 import os
 import sys
 import time
+from urllib.parse import quote
 import uuid
 
 # Ensure backend directory is on sys.path whether run from root or backend/
@@ -50,6 +51,14 @@ def _client_ip() -> str:
     return request.remote_addr or "unknown"
 
 
+def _has_curl_cffi() -> bool:
+    try:
+        import curl_cffi  # noqa: F401
+        return True
+    except Exception:
+        return False
+
+
 def _health_payload() -> dict:
     return {
         "status": "ok",
@@ -58,6 +67,7 @@ def _health_payload() -> dict:
         "yt_dlp_version": yt_dlp.version.__version__,
         "ffmpeg_available": has_ffmpeg(),
         "ffprobe_available": has_ffprobe(),
+        "curl_cffi_available": _has_curl_cffi(),
         "js_runtimes": list(detect_js_runtimes().keys()),
         "max_download_size_mb": Config.MAX_DOWNLOAD_SIZE_MB,
         "supported_platforms": ["youtube", "instagram", "facebook"],
@@ -286,22 +296,30 @@ def create_app() -> Flask:
 
         mime_type, _ = mimetypes.guess_type(safe_filename)
         content_type = mime_type or "application/octet-stream"
+        encoded_name = quote(safe_filename, safe="")
 
         def _stream():
             chunk_size = 64 * 1024
+            bytes_sent = 0
             try:
                 with open(file_path, "rb") as handle:
                     while True:
                         chunk = handle.read(chunk_size)
                         if not chunk:
                             break
+                        bytes_sent += len(chunk)
                         yield chunk
             finally:
-                downloader.mark_stream_completed(valid_id)
+                # Only shorten cleanup window once the full file was actually delivered
+                if bytes_sent >= file_size and file_size > 0:
+                    downloader.mark_stream_completed(valid_id)
 
         response = Response(stream_with_context(_stream()), mimetype=content_type)
         response.headers["Content-Length"] = str(file_size)
-        response.headers["Content-Disposition"] = f'attachment; filename="{safe_filename}"'
+        response.headers["Accept-Ranges"] = "none"
+        response.headers["Content-Disposition"] = (
+            f'attachment; filename="{safe_filename}"; filename*=UTF-8\'\'{encoded_name}'
+        )
         return response
 
     @app.delete("/api/jobs/<job_id>")

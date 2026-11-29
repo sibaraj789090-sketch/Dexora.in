@@ -341,12 +341,14 @@ def _safe_thumbnail_url(raw: Any) -> str | None:
 def _classify_ytdlp_error(
     exc: Exception,
     captured_errors: list[str] | None = None,
+    captured_warnings: list[str] | None = None,
 ) -> DownloadServiceError:
     """Map raw yt-dlp error output to distinct, accurate, user-friendly error responses."""
     combined_parts = [str(exc)]
     if captured_errors:
         combined_parts.extend(captured_errors)
     raw = " | ".join(combined_parts).lower()
+    warnings_raw = " | ".join(captured_warnings).lower() if captured_warnings else ""
 
     # 1. Upstream platform rate limiting
     if any(
@@ -513,13 +515,12 @@ def _classify_ytdlp_error(
             http_status=404,
         )
 
-    # 8. Unsupported URL or extractor failure
+    # 10. Unsupported URL
     if any(
         token in raw
         for token in (
             "unsupported url",
             "no suitable extractor",
-            "unable to extract",
         )
     ):
         return DownloadServiceError(
@@ -528,7 +529,7 @@ def _classify_ytdlp_error(
             http_status=400,
         )
 
-    # 9. Platform HTTP 403 / generic platform restriction
+    # 11. Platform HTTP 403 / generic platform restriction
     if "http error 403" in raw or "forbidden" in raw:
         return DownloadServiceError(
             "PLATFORM_RESTRICTED",
@@ -536,7 +537,7 @@ def _classify_ytdlp_error(
             http_status=403,
         )
 
-    # 10. Timeouts
+    # 12. Timeouts
     if any(token in raw for token in ("timed out", "timeout")):
         return DownloadServiceError(
             "TIMEOUT",
@@ -544,7 +545,7 @@ def _classify_ytdlp_error(
             http_status=504,
         )
 
-    # 11. Upstream network or 5xx errors
+    # 13. Upstream network or 5xx errors
     if any(
         token in raw
         for token in (
@@ -564,6 +565,30 @@ def _classify_ytdlp_error(
             "Could not reach the source platform right now due to a network or upstream server issue. Please retry shortly.",
             http_status=502,
         )
+
+    # 14. Check captured warnings if the primary exception message was generic
+    if warnings_raw:
+        if any(
+            token in warnings_raw
+            for token in ("confirm you're not a bot", "confirm you\u2019re not a bot", "not a bot", "po_token")
+        ):
+            return DownloadServiceError(
+                "PLATFORM_RESTRICTED",
+                "The platform temporarily blocked automated access from this server IP (bot verification challenge). Try another public link or retry later.",
+                http_status=403,
+            )
+        if any(token in warnings_raw for token in ("http error 429", "rate-limit", "too many requests")):
+            return DownloadServiceError(
+                "PLATFORM_RATE_LIMITED",
+                "The source platform is temporarily rate-limiting requests from this server. Please wait a few minutes and try again.",
+                http_status=429,
+            )
+        if any(token in warnings_raw for token in ("empty media response", "login_required", "checkpoint_required")):
+            return DownloadServiceError(
+                "INSTAGRAM_LOGIN_REQUIRED",
+                "Instagram restricted unauthenticated server access for this Reel (login or authorization required). This tool does not bypass Instagram login or access controls.",
+                http_status=403,
+            )
 
     return DownloadServiceError(
         "EXTRACTION_FAILED",
@@ -719,13 +744,14 @@ def _normalize_formats(
             continue
 
         # Determine audio presence carefully:
-        # - acodec == "none" or audio_ext == "none" => video-only stream (MUST merge with audio)
-        # - Instagram progressive video_versions sets acodec=None when has_audio is True (and 'none' when False)
-        if acodec == "none" or (audio_ext == "none" and not acodec):
+        # - Instagram progressive video_versions sets acodec=None (with audio_ext="none") when audio IS present,
+        #   and acodec="none" when Instagram explicitly reports has_audio=False.
+        # - For DASH/split tracks, acodec=="none" or audio_ext=="none" means video-only (MUST merge with audio).
+        if is_progressive_ig_mp4:
+            has_audio = acodec != "none"
+        elif acodec == "none" or (audio_ext == "none" and not acodec):
             has_audio = False
         elif acodec and acodec not in ("none", "unknown"):
-            has_audio = True
-        elif is_progressive_ig_mp4 and acodec_raw is None:
             has_audio = True
         else:
             # Unknown audio state on a DASH/split track: require merge so we never deliver a silent MP4
@@ -751,10 +777,11 @@ def _normalize_formats(
         tbr = float(fmt.get("tbr") or 0)
         score = (is_mp4 * 1000) + (is_h264 * 400) + (is_progressive * 250) + min(tbr, 200)
 
+        fallback_note = fmt.get("format_note") or ("Original MP4" if is_progressive_ig_mp4 else None)
         option = {
             "format_id": effective_format_id,
             "kind": "video",
-            "quality": _quality_label(height, fmt.get("format_note")),
+            "quality": _quality_label(height, fallback_note),
             "height": int(height) if isinstance(height, (int, float)) else 0,
             "ext": effective_ext,
             "filesize": effective_size,
@@ -788,6 +815,17 @@ def _normalize_formats(
         video_options = sorted(
             fallback_video_options, key=lambda x: x["_score"], reverse=True
         )[:3]
+    elif platform == "instagram" and fallback_video_options:
+        # Keep the best combined progressive MP4 available alongside DASH merged options
+        has_progressive = any(not v.get("needs_merge") for v in video_options)
+        if not has_progressive:
+            best_progressive = sorted(
+                [opt for opt in fallback_video_options if not opt.get("needs_merge")],
+                key=lambda x: x["_score"],
+                reverse=True,
+            )
+            if best_progressive:
+                video_options.append(best_progressive[0])
 
     # Single-stream fallback ONLY when yt-dlp returned a direct stream that is NOT explicitly muted
     info_acodec = str(info.get("acodec") or "").lower()
@@ -986,8 +1024,14 @@ class VideoDownloaderService:
         except DownloadServiceError:
             raise
         except Exception as exc:
-            logger.error("yt-dlp analysis failed (%s): %s", type(exc).__name__, str(exc))
-            raise _classify_ytdlp_error(exc, ydl_logger.errors)
+            logger.error(
+                "yt-dlp analysis failed (%s) platform=%s: %s | warnings=%s",
+                type(exc).__name__,
+                validated.platform,
+                str(exc),
+                ydl_logger.warnings[:5],
+            )
+            raise _classify_ytdlp_error(exc, ydl_logger.errors, ydl_logger.warnings)
 
         if info.get("is_live"):
             raise DownloadServiceError(
@@ -996,12 +1040,25 @@ class VideoDownloaderService:
                 http_status=400,
             )
 
+        raw_fmts = info.get("formats") or []
+        sample_summary = [
+            f"{f.get('format_id')}:{f.get('ext')}(v={f.get('vcodec')},a={f.get('acodec')},h={f.get('height')})"
+            for f in raw_fmts[:8]
+            if isinstance(f, dict)
+        ]
+        logger.info(
+            "Extracted %d raw formats for platform=%s sample=%s",
+            len(raw_fmts),
+            validated.platform,
+            sample_summary,
+        )
+
         formats = _normalize_formats(info, Config.MAX_DOWNLOAD_SIZE_BYTES, platform=validated.platform)
         if not formats:
             logger.warning(
                 "No downloadable non-DRM formats returned for platform=%s (warnings=%s)",
                 validated.platform,
-                ydl_logger.warnings[:3],
+                ydl_logger.warnings[:5],
             )
             raise DownloadServiceError(
                 "NO_PLAYABLE_FORMATS",
@@ -1118,9 +1175,9 @@ class VideoDownloaderService:
             effective_format = job.format_id
             if job.platform == "instagram" and effective_format == "best":
                 effective_format = (
-                    "bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best[acodec!=none][vcodec!=none]/best"
+                    "bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best[acodec!=none][vcodec!=none]/best[acodec!=none]/best"
                     if has_ffmpeg()
-                    else "best[acodec!=none][vcodec!=none]/best"
+                    else "best[acodec!=none][vcodec!=none]/best[acodec!=none]/best"
                 )
 
             opts = self._base_ydl_opts(ydl_logger)
@@ -1163,92 +1220,167 @@ class VideoDownloaderService:
             final_path = max(candidates, key=lambda p: os.path.getsize(p))
             confined_path = self.temp_manager.ensure_confined_path(final_path)
 
-            # Instagram-specific audio verification, fallback merge, and MP4 audio compatibility check
-            if job.platform == "instagram":
-                probe = probe_media_streams(confined_path)
-                logger.info(
-                    "FFprobe Instagram output [job=%s]: available=%s has_video=%s has_audio=%s v=%s a=%s",
-                    job.job_id[:8],
-                    probe["available"],
-                    probe["has_video"],
-                    probe["has_audio"],
-                    probe["video_codecs"],
-                    probe["audio_codecs"],
-                )
+            # FFprobe stream verification, audio fallback merge / combined-stream fallback, and AAC compatibility
+            probe = probe_media_streams(confined_path)
+            logger.info(
+                "FFprobe %s output [job=%s]: available=%s has_video=%s has_audio=%s v=%s a=%s",
+                job.platform,
+                job.job_id[:8],
+                probe["available"],
+                probe["has_video"],
+                probe["has_audio"],
+                probe["video_codecs"],
+                probe["audio_codecs"],
+            )
 
-                # Only require an audio stream when the output actually contains video (skip for intentional audio-only downloads)
-                if probe["available"] and probe["has_video"] and not probe["has_audio"]:
-                    raw_formats = info.get("formats") if isinstance(info, dict) else []
-                    _, _, fallback_audio = _select_best_audio_formats(raw_formats or [])
-                    fallback_audio_id = fallback_audio.get("format_id") if fallback_audio else None
+            # Only require an audio stream when the output actually contains video (skip for intentional audio-only downloads)
+            if probe["available"] and probe["has_video"] and not probe["has_audio"]:
+                raw_formats = info.get("formats") if isinstance(info, dict) else []
+                _, _, fallback_audio = _select_best_audio_formats(raw_formats or [])
+                fallback_audio_id = fallback_audio.get("format_id") if fallback_audio else None
 
-                    if fallback_audio_id and has_ffmpeg():
-                        logger.info(
-                            "Instagram output lacked audio [job=%s]; downloading audio track %s and merging with FFmpeg",
-                            job.job_id[:8],
-                            fallback_audio_id,
+                # Fallback 1: Download best separate audio track and merge with FFmpeg
+                if fallback_audio_id and has_ffmpeg():
+                    logger.info(
+                        "%s output lacked audio [job=%s]; downloading audio track %s and merging with FFmpeg",
+                        job.platform,
+                        job.job_id[:8],
+                        fallback_audio_id,
+                    )
+                    with self._lock:
+                        job.status = "merging"
+                        job.progress = 99.0
+                        job.updated_at = time.time()
+
+                    audio_dir = self.temp_manager.ensure_confined_path(os.path.join(job_dir, "audio_track"))
+                    os.makedirs(audio_dir, mode=0o700, exist_ok=True)
+                    audio_opts = self._base_ydl_opts(ydl_logger)
+                    audio_opts.update(
+                        {
+                            "format": str(fallback_audio_id),
+                            "outtmpl": os.path.join(audio_dir, "audio.%(ext)s"),
+                            "restrictfilenames": True,
+                        }
+                    )
+                    with yt_dlp.YoutubeDL(audio_opts) as audio_ydl:
+                        audio_ydl.extract_info(job.url, download=True)
+
+                    audio_files = [
+                        os.path.join(audio_dir, name)
+                        for name in os.listdir(audio_dir)
+                        if os.path.isfile(os.path.join(audio_dir, name))
+                        and not name.endswith(".part")
+                        and not name.endswith(".ytdl")
+                    ]
+                    if audio_files:
+                        audio_path = self.temp_manager.ensure_confined_path(
+                            max(audio_files, key=lambda p: os.path.getsize(p))
                         )
-                        with self._lock:
-                            job.status = "merging"
-                            job.progress = 99.0
-                            job.updated_at = time.time()
+                        merged_path = self.temp_manager.ensure_confined_path(
+                            os.path.join(job_dir, "merged_with_audio.mp4")
+                        )
+                        _merge_video_and_audio_ffmpeg(confined_path, audio_path, merged_path)
+                        confined_path = merged_path
+                        probe = probe_media_streams(confined_path)
+                        logger.info(
+                            "FFprobe %s merged output [job=%s]: has_video=%s has_audio=%s v=%s a=%s",
+                            job.platform,
+                            job.job_id[:8],
+                            probe["has_video"],
+                            probe["has_audio"],
+                            probe["video_codecs"],
+                            probe["audio_codecs"],
+                        )
 
-                        audio_dir = self.temp_manager.ensure_confined_path(os.path.join(job_dir, "audio_track"))
-                        os.makedirs(audio_dir, mode=0o700, exist_ok=True)
-                        audio_opts = self._base_ydl_opts(ydl_logger)
-                        audio_opts.update(
+                # Fallback 2 (Instagram): Try combined progressive MP4 stream if DASH audio was unavailable
+                if not probe["has_audio"] and job.platform == "instagram" and isinstance(raw_formats, list):
+                    progressive_candidates = [
+                        str(fmt.get("format_id"))
+                        for fmt in raw_formats
+                        if isinstance(fmt, dict)
+                        and fmt.get("format_id")
+                        and not str(fmt.get("format_id")).lower().startswith("dash")
+                        and str(fmt.get("ext") or "").lower() in ("mp4", "mov")
+                        and str(fmt.get("acodec") or "").lower() != "none"
+                        and not _is_audio_only_format(fmt)
+                        and str(fmt.get("format_id")) != job.format_id
+                    ]
+                    for prog_fid in progressive_candidates[:2]:
+                        logger.info(
+                            "Trying combined Instagram progressive fallback format=%s [job=%s]",
+                            prog_fid,
+                            job.job_id[:8],
+                        )
+                        fallback_dir = self.temp_manager.ensure_confined_path(
+                            os.path.join(job_dir, f"prog_fallback_{re.sub(r'[^a-zA-Z0-9_-]', '_', prog_fid)}")
+                        )
+                        os.makedirs(fallback_dir, mode=0o700, exist_ok=True)
+                        prog_opts = self._base_ydl_opts(ydl_logger)
+                        prog_opts.update(
                             {
-                                "format": str(fallback_audio_id),
-                                "outtmpl": os.path.join(audio_dir, "audio.%(ext)s"),
+                                "format": prog_fid,
+                                "outtmpl": os.path.join(fallback_dir, "media.%(ext)s"),
                                 "restrictfilenames": True,
                             }
                         )
-                        with yt_dlp.YoutubeDL(audio_opts) as audio_ydl:
-                            audio_ydl.extract_info(job.url, download=True)
-
-                        audio_files = [
-                            os.path.join(audio_dir, name)
-                            for name in os.listdir(audio_dir)
-                            if os.path.isfile(os.path.join(audio_dir, name))
-                            and not name.endswith(".part")
-                            and not name.endswith(".ytdl")
-                        ]
-                        if audio_files:
-                            audio_path = self.temp_manager.ensure_confined_path(
-                                max(audio_files, key=lambda p: os.path.getsize(p))
-                            )
-                            merged_path = self.temp_manager.ensure_confined_path(
-                                os.path.join(job_dir, "merged_with_audio.mp4")
-                            )
-                            _merge_video_and_audio_ffmpeg(confined_path, audio_path, merged_path)
-                            confined_path = merged_path
-                            probe = probe_media_streams(confined_path)
-                            logger.info(
-                                "FFprobe Instagram merged output [job=%s]: has_video=%s has_audio=%s v=%s a=%s",
+                        try:
+                            with yt_dlp.YoutubeDL(prog_opts) as prog_ydl:
+                                prog_ydl.extract_info(job.url, download=True)
+                            prog_files = [
+                                os.path.join(fallback_dir, name)
+                                for name in os.listdir(fallback_dir)
+                                if os.path.isfile(os.path.join(fallback_dir, name))
+                                and not name.endswith(".part")
+                                and not name.endswith(".ytdl")
+                            ]
+                            if prog_files:
+                                prog_path = self.temp_manager.ensure_confined_path(
+                                    max(prog_files, key=lambda p: os.path.getsize(p))
+                                )
+                                prog_probe = probe_media_streams(prog_path)
+                                if prog_probe["available"] and prog_probe["has_video"] and prog_probe["has_audio"]:
+                                    confined_path = prog_path
+                                    probe = prog_probe
+                                    logger.info(
+                                        "Instagram combined fallback succeeded [job=%s] format=%s v=%s a=%s",
+                                        job.job_id[:8],
+                                        prog_fid,
+                                        probe["video_codecs"],
+                                        probe["audio_codecs"],
+                                    )
+                                    break
+                        except Exception as prog_exc:
+                            logger.warning(
+                                "Instagram progressive fallback format=%s failed [job=%s]: %s",
+                                prog_fid,
                                 job.job_id[:8],
-                                probe["has_video"],
-                                probe["has_audio"],
-                                probe["video_codecs"],
-                                probe["audio_codecs"],
+                                prog_exc,
                             )
 
-                    if not probe["has_audio"]:
+                if not probe["has_audio"]:
+                    if job.platform == "instagram":
                         raise DownloadServiceError(
                             "NO_AUDIO_STREAM",
                             "Instagram did not provide an accessible audio stream for this Reel, or the video has no audio track.",
                             http_status=422,
                         )
-
-                if probe["available"] and probe["has_video"] and probe["has_audio"]:
-                    compatible_path = _ensure_mp4_compatible_audio(confined_path, probe, job_dir)
-                    confined_path = self.temp_manager.ensure_confined_path(compatible_path)
-                    final_probe = probe_media_streams(confined_path)
-                    if final_probe["available"] and not final_probe["has_audio"]:
+                    if "+" in effective_format:
                         raise DownloadServiceError(
                             "NO_AUDIO_STREAM",
-                            "Audio stream could not be preserved in the final MP4 file.",
+                            "The downloaded video did not contain an accessible audio stream.",
                             http_status=422,
                         )
+
+            if probe["available"] and probe["has_video"] and probe["has_audio"]:
+                compatible_path = _ensure_mp4_compatible_audio(confined_path, probe, job_dir)
+                confined_path = self.temp_manager.ensure_confined_path(compatible_path)
+                final_probe = probe_media_streams(confined_path)
+                if final_probe["available"] and not final_probe["has_audio"]:
+                    raise DownloadServiceError(
+                        "NO_AUDIO_STREAM",
+                        "Audio stream could not be preserved in the final MP4 file.",
+                        http_status=422,
+                    )
 
             final_size = os.path.getsize(confined_path)
 
@@ -1320,7 +1452,14 @@ class VideoDownloaderService:
 
         except Exception as exc:
             self.temp_manager.remove_job_dir(job.job_id)
-            logger.error("Download job %s failed (%s): %s", job.job_id[:8], type(exc).__name__, str(exc))
+            logger.error(
+                "Download job %s failed (%s) platform=%s: %s | warnings=%s",
+                job.job_id[:8],
+                type(exc).__name__,
+                job.platform,
+                str(exc),
+                ydl_logger.warnings[:5],
+            )
             raw = str(exc).lower()
             if "file is larger than max-filesize" in raw or "max-filesize" in raw:
                 err = DownloadServiceError(
@@ -1329,7 +1468,7 @@ class VideoDownloaderService:
                     http_status=413,
                 )
             else:
-                err = _classify_ytdlp_error(exc, ydl_logger.errors)
+                err = _classify_ytdlp_error(exc, ydl_logger.errors, ydl_logger.warnings)
             with self._lock:
                 job.status = "error"
                 job.error_code = err.code
@@ -1383,8 +1522,8 @@ class VideoDownloaderService:
         self.temp_manager.remove_job_dir(job_id)
 
     def mark_stream_completed(self, job_id: str) -> None:
-        """Schedule quick cleanup after a short 60s grace window so retry clicks still succeed."""
-        target_ts = time.time() - max(0, Config.TEMP_FILE_TTL_SECONDS - 60)
+        """Schedule cleanup after a 180s grace window so retry clicks on mobile/desktop still succeed."""
+        target_ts = time.time() - max(0, Config.TEMP_FILE_TTL_SECONDS - 180)
         with self._lock:
             job = self._jobs.get(job_id)
             if job is not None:

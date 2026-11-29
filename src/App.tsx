@@ -22,7 +22,9 @@ import {
   analyzeVideoUrl,
   ApiRequestError,
   cancelDownloadJob,
+  checkBackendHealth,
   fetchDownloadJobStatus,
+  getApiBaseUrl,
   getJobFileDownloadUrl,
   startDownloadJob,
 } from './services/api';
@@ -89,6 +91,14 @@ export default function App() {
       setIsInstalled(true);
     }
 
+    // Silently wake up external production backend (e.g. Render free tier) so first analyze is fast
+    const wakeController = new AbortController();
+    if (getApiBaseUrl()) {
+      void checkBackendHealth(wakeController.signal).catch(() => {
+        // Ignore silent warm-up failures
+      });
+    }
+
     const handleBeforeInstall = (event: Event) => {
       event.preventDefault();
       setDeferredInstallPrompt(event as BeforeInstallPromptEvent);
@@ -114,6 +124,7 @@ export default function App() {
       window.removeEventListener('scroll', handleScroll);
       stopPolling();
       analyzeAbortRef.current?.abort();
+      wakeController.abort();
     };
   }, [stopPolling]);
 
@@ -253,9 +264,12 @@ export default function App() {
       const initialJob = await startDownloadJob(videoInfo.url, selectedFormatId);
       setDownloadJob(initialJob);
 
+      let consecutiveNetworkErrors = 0;
+
       const pollOnce = async () => {
         try {
           const updated = await fetchDownloadJobStatus(initialJob.job_id);
+          consecutiveNetworkErrors = 0;
           setDownloadJob(updated);
 
           if (updated.status === 'ready') {
@@ -273,6 +287,16 @@ export default function App() {
             stopPolling();
           }
         } catch (pollErr) {
+          const isTransientNetwork =
+            (pollErr instanceof ApiRequestError &&
+              (pollErr.code === 'NETWORK_ERROR' || pollErr.code === 'TIMEOUT')) ||
+            !(pollErr instanceof ApiRequestError);
+
+          if (isTransientNetwork && consecutiveNetworkErrors < 3) {
+            consecutiveNetworkErrors += 1;
+            return;
+          }
+
           stopPolling();
           if (pollErr instanceof ApiRequestError) {
             setDownloadError(resolveLocalizedError(lang, pollErr.code, pollErr.message));

@@ -1,7 +1,7 @@
 import type { DownloadJob, VideoInfo } from '../types/video';
 
-const ANALYZE_REQUEST_TIMEOUT_MS = 45_000;
-const STANDARD_REQUEST_TIMEOUT_MS = 20_000;
+const ANALYZE_REQUEST_TIMEOUT_MS = 75_000;
+const STANDARD_REQUEST_TIMEOUT_MS = 45_000;
 
 const DEFAULT_PRODUCTION_API_URL = 'https://dexora-in.onrender.com';
 
@@ -11,7 +11,12 @@ function resolveApiBaseUrl(): string {
 
   if (!candidate && import.meta.env.PROD && typeof window !== 'undefined') {
     const host = window.location.hostname.toLowerCase();
-    if (host.endsWith('.vercel.app')) {
+    const isLocalOrDevPreview =
+      host === 'localhost' ||
+      host === '127.0.0.1' ||
+      host === '0.0.0.0' ||
+      host.startsWith('ais-dev-');
+    if (!isLocalOrDevPreview) {
       candidate = DEFAULT_PRODUCTION_API_URL;
     }
   }
