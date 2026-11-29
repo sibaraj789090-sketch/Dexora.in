@@ -1,0 +1,9 @@
+{
+  "name": "Video Downloader",
+  "short_name": "Video DL",
+  "description": "Download authorized public videos from YouTube, Instagram Reels, and Facebook in a few simple steps.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#F8F9FC",
+  "theme_color": "#7C3AED"
+}

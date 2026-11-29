@@ -1,0 +1,6 @@
+{
+  "name": "Video Downloader",
+  "description": "Mobile-first social media video downloader for authorized public YouTube, Instagram Reels, and Facebook videos powered by React, Python Flask, and yt-dlp.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

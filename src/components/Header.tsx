@@ -1,0 +1,200 @@
+import { useEffect, useState } from 'react';
+import { Download, Languages, Menu, X } from 'lucide-react';
+import type { Language } from '../types/video';
+import type { TranslationStrings } from '../i18n/translations';
+import { BrandMark } from './PlatformIcons';
+
+interface HeaderProps {
+  t: TranslationStrings;
+  lang: Language;
+  onToggleLanguage: () => void;
+  onInstallClick: () => void;
+}
+
+export function Header({
+  t,
+  lang,
+  onToggleLanguage,
+  onInstallClick,
+}: HeaderProps) {
+  const [menuOpen, setMenuOpen] = useState(false);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setMenuOpen(false);
+      }
+    };
+
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    window.addEventListener('keydown', handleKeyDown);
+
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [menuOpen]);
+
+  const navItems = [
+    { href: '#downloader', label: t.nav.downloader },
+    { href: '#how-it-works', label: t.nav.howItWorks },
+    { href: '#features', label: t.nav.features },
+    { href: '#platforms', label: t.nav.platforms },
+    { href: '#faq', label: t.nav.faq },
+    { href: '#legal', label: t.nav.legal },
+    { href: '#contact', label: t.nav.contact },
+  ];
+
+  const desktopNavItems = navItems.slice(1, 6);
+
+  return (
+    <>
+      <header className="sticky top-0 z-40 h-16 border-b border-slate-200/80 bg-white/90 backdrop-blur-md">
+        <div className="mx-auto flex h-full max-w-6xl items-center justify-between gap-4 sm:gap-8 px-4 sm:px-6">
+          {/* Left: Custom Logo + Brand Name */}
+          <a
+            href="#downloader"
+            className="flex shrink-0 items-center gap-2.5 whitespace-nowrap rounded-xl text-base sm:text-lg font-extrabold tracking-tight text-slate-900 transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED]"
+          >
+            <BrandMark className="h-8 w-8 shrink-0" />
+            <span className="font-display">{t.brand}</span>
+          </a>
+
+          {/* Center: Clean Desktop Navigation Links */}
+          <nav
+            aria-label="Primary navigation"
+            className="hidden lg:flex items-center gap-6 text-sm font-medium text-slate-600"
+          >
+            {desktopNavItems.map((item) => (
+              <a
+                key={item.href}
+                href={item.href}
+                className="whitespace-nowrap shrink-0 transition-colors hover:text-[#7C3AED]"
+              >
+                {item.label}
+              </a>
+            ))}
+          </nav>
+
+          {/* Right: Gradient Install App Button + Hamburger Menu */}
+          <div className="flex shrink-0 items-center gap-2 sm:gap-2.5">
+            <button
+              type="button"
+              onClick={onInstallClick}
+              className="inline-flex min-h-[40px] sm:min-h-[42px] items-center gap-1.5 whitespace-nowrap shrink-0 rounded-full bg-gradient-to-r from-[#EC4899] via-[#9333EA] to-[#4F46E5] px-3.5 sm:px-4 py-2 text-xs sm:text-sm font-semibold text-white shadow-md shadow-[#9333EA]/20 transition-all hover:brightness-110 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#9333EA] focus-visible:ring-offset-2 cursor-pointer"
+            >
+              <Download className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>{t.installApp}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setMenuOpen(true)}
+              aria-label={t.menu.title}
+              aria-expanded={menuOpen}
+              aria-controls="mobile-slide-drawer"
+              className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-700 transition-colors hover:border-purple-200 hover:bg-purple-50/70 hover:text-[#7C3AED] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] cursor-pointer"
+            >
+              <Menu className="h-5 w-5" aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Slide-in Navigation Drawer */}
+      <div
+        aria-hidden={!menuOpen}
+        className={`fixed inset-0 z-50 transition-opacity duration-200 ${
+          menuOpen ? 'pointer-events-auto opacity-100' : 'pointer-events-none opacity-0'
+        }`}
+      >
+        {/* Backdrop */}
+        <div
+          onClick={() => setMenuOpen(false)}
+          className="absolute inset-0 bg-slate-950/35 backdrop-blur-[2px]"
+        />
+
+        {/* Right Panel */}
+        <aside
+          id="mobile-slide-drawer"
+          role="dialog"
+          aria-modal="true"
+          aria-label={t.menu.title}
+          className={`absolute right-0 top-0 flex h-full w-[82%] max-w-xs flex-col bg-white shadow-2xl transition-transform duration-300 ease-out ${
+            menuOpen ? 'translate-x-0' : 'translate-x-full'
+          }`}
+        >
+          <div className="flex h-16 items-center justify-between border-b border-slate-200/80 px-5">
+            <div className="flex items-center gap-2.5">
+              <BrandMark className="h-7 w-7 shrink-0" />
+              <span className="font-display text-base font-bold text-slate-900">
+                {t.brand}
+              </span>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setMenuOpen(false)}
+              aria-label={t.menu.close}
+              className="inline-flex h-10 w-10 items-center justify-center rounded-xl text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] cursor-pointer"
+            >
+              <X className="h-5 w-5" aria-hidden="true" />
+            </button>
+          </div>
+
+          <nav className="flex-1 overflow-y-auto px-4 py-5" aria-label="Slide-in navigation">
+            <ul className="space-y-1">
+              {navItems.map((item) => (
+                <li key={item.href}>
+                  <a
+                    href={item.href}
+                    onClick={() => setMenuOpen(false)}
+                    className="flex min-h-[46px] items-center rounded-xl px-3.5 text-sm font-semibold text-slate-700 transition-colors hover:bg-purple-50 hover:text-[#7C3AED]"
+                  >
+                    {item.label}
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </nav>
+
+          <div className="space-y-3 border-t border-slate-200/80 p-5">
+            <button
+              type="button"
+              onClick={() => {
+                onToggleLanguage();
+              }}
+              aria-label={
+                lang === 'en'
+                  ? 'Switch interface language to Hindi'
+                  : 'Switch interface language to English'
+              }
+              className="flex min-h-[44px] w-full items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-4 text-sm font-semibold text-slate-700 transition-colors hover:border-purple-200 hover:bg-purple-50/70 hover:text-[#7C3AED] cursor-pointer"
+            >
+              <span className="flex items-center gap-2">
+                <Languages className="h-4 w-4 text-[#7C3AED]" aria-hidden="true" />
+                <span>{t.menu.languageLabel}</span>
+              </span>
+              <span className="text-[#7C3AED]">{t.langToggleLabel}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setMenuOpen(false);
+                onInstallClick();
+              }}
+              className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#EC4899] via-[#9333EA] to-[#4F46E5] px-4 text-sm font-semibold text-white shadow-md shadow-[#9333EA]/20 transition-all hover:brightness-110 active:scale-[0.98] cursor-pointer"
+            >
+              <Download className="h-4 w-4" aria-hidden="true" />
+              <span>{t.installApp}</span>
+            </button>
+          </div>
+        </aside>
+      </div>
+    </>
+  );
+}
