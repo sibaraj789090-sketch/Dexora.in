@@ -5,6 +5,14 @@
   "outputDirectory": "dist",
   "rewrites": [
     {
+      "source": "/health",
+      "destination": "https://dexora-in.onrender.com/health"
+    },
+    {
+      "source": "/api/:path*",
+      "destination": "https://dexora-in.onrender.com/api/:path*"
+    },
+    {
       "source": "/((?!api/).*)",
       "destination": "/index.html"
     }

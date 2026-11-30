@@ -24,6 +24,9 @@ def _bool_env(name: str, default: bool = False) -> bool:
 
 
 CORE_PRODUCTION_ORIGINS: tuple[str, ...] = (
+    "https://daxora.in",
+    "https://www.daxora.in",
+    "https://dexora-in-7ubx.vercel.app",
     "https://dexora-in.vercel.app",
     "https://dexora-in-git-main-ludo-team1.vercel.app",
     "https://dexora.in",
@@ -62,8 +65,8 @@ def _parse_origins() -> list[str | re.Pattern[str]]:
             seen.add(cleaned)
             origins.append(cleaned)
 
-    # Scoped regex for Dexora Vercel preview deployments (never wildcard *)
-    default_regex = r"^https://dexora-[a-z0-9-]+\.vercel\.app$"
+    # Scoped regex for Daxora / Dexora Vercel preview deployments (never wildcard *)
+    default_regex = r"^https://(dexora|daxora)-[a-z0-9-]+\.vercel\.app$"
     origin_regex = os.environ.get("ALLOWED_ORIGIN_REGEX", default_regex).strip()
     if origin_regex and origin_regex.lower() != "none":
         try:

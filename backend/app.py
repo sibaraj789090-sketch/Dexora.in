@@ -119,14 +119,15 @@ def create_app() -> Flask:
         o.pattern if hasattr(o, "pattern") else str(o) for o in Config.ALLOWED_ORIGINS
     ]
     logger.info(
-        "Initialized Flask API (env=%s, python=%s, yt-dlp=%s, ffmpeg=%s, ffprobe=%s, js_runtimes=%s, cors_origins=%d)",
+        "Initialized Flask API (env=%s, python=%s, yt-dlp=%s, ffmpeg=%s, ffprobe=%s, curl_cffi=%s, js_runtimes=%s, cors_origins=%s)",
         Config.ENV,
         sys.executable,
         yt_dlp.version.__version__,
         has_ffmpeg(),
         has_ffprobe(),
+        _has_curl_cffi(),
         list(js_runtimes.keys()),
-        len(configured_origins_summary),
+        configured_origins_summary,
     )
 
     @app.before_request
@@ -143,17 +144,30 @@ def create_app() -> Flask:
         if req_id:
             response.headers["X-Request-Id"] = req_id
 
+        origin = request.headers.get("Origin")
+        acao = response.headers.get("Access-Control-Allow-Origin")
+        if origin and not acao:
+            logger.warning(
+                "[req=%s] CORS rejected origin=%r for %s %s (ip=%s)",
+                req_id or "-",
+                origin,
+                request.method,
+                request.path,
+                _client_ip(),
+            )
+
         started = getattr(g, "request_start", None)
         elapsed_ms = round((time.monotonic() - started) * 1000, 1) if started else 0.0
         if request.path not in ("/health", "/api/health") or response.status_code >= 400:
             logger.info(
-                "[req=%s] %s %s -> %s (%.1fms) ip=%s",
+                "[req=%s] %s %s -> %s (%.1fms) ip=%s origin=%s",
                 req_id or "-",
                 request.method,
                 request.path,
                 response.status_code,
                 elapsed_ms,
                 _client_ip(),
+                origin or "-",
             )
         return response
 
@@ -199,8 +213,15 @@ def create_app() -> Flask:
             metadata = downloader.analyze_video(validated)
             return jsonify(metadata), 200
         except UrlValidationError as err:
+            logger.warning("[req=%s] /api/analyze validation error: %s", getattr(g, "request_id", "-"), err.code)
             return jsonify({"code": err.code, "error": err.message}), 400
         except DownloadServiceError as err:
+            logger.warning(
+                "[req=%s] /api/analyze service error: status=%s code=%s",
+                getattr(g, "request_id", "-"),
+                err.http_status,
+                err.code,
+            )
             return jsonify({"code": err.code, "error": err.message}), err.http_status
         except Exception:
             logger.exception("Unexpected error during /api/analyze")
@@ -238,8 +259,15 @@ def create_app() -> Flask:
             job = downloader.start_download(validated, format_id)
             return jsonify(job.to_public_dict()), 202
         except UrlValidationError as err:
+            logger.warning("[req=%s] /api/download validation error: %s", getattr(g, "request_id", "-"), err.code)
             return jsonify({"code": err.code, "error": err.message}), 400
         except DownloadServiceError as err:
+            logger.warning(
+                "[req=%s] /api/download service error: status=%s code=%s",
+                getattr(g, "request_id", "-"),
+                err.http_status,
+                err.code,
+            )
             return jsonify({"code": err.code, "error": err.message}), err.http_status
         except Exception:
             logger.exception("Unexpected error during /api/download")

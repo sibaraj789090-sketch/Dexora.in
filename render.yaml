@@ -39,6 +39,6 @@ services:
       - key: CLEANUP_INTERVAL_SECONDS
         value: "60"
       - key: ALLOWED_ORIGINS
-        value: https://dexora-in.vercel.app,https://dexora-in-git-main-ludo-team1.vercel.app,https://dexora.in,https://www.dexora.in,https://ais-pre-tnrtdncjdulzg4tipxogow-645792423999.asia-southeast1.run.app
+        value: https://daxora.in,https://www.daxora.in,https://dexora-in-7ubx.vercel.app,https://dexora-in.vercel.app,https://dexora-in-git-main-ludo-team1.vercel.app,https://dexora.in,https://www.dexora.in,https://ais-pre-tnrtdncjdulzg4tipxogow-645792423999.asia-southeast1.run.app
       - key: ALLOWED_ORIGIN_REGEX
-        value: ^https://dexora-[a-z0-9-]+\.vercel\.app$
+        value: ^https://(dexora|daxora)-[a-z0-9-]+\.vercel\.app$
