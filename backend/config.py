@@ -107,5 +107,14 @@ class Config:
     TEMP_FILE_TTL_SECONDS: int = _int_env("TEMP_FILE_TTL_SECONDS", 600)
     CLEANUP_INTERVAL_SECONDS: int = _int_env("CLEANUP_INTERVAL_SECONDS", 60)
 
+    # Optional server-side yt-dlp YouTube configuration (for cloud/datacenter IP bot challenges)
+    YTDLP_COOKIES_FILE: str = os.environ.get("YTDLP_COOKIES_FILE", "").strip()
+    YTDLP_YOUTUBE_PLAYER_CLIENTS: tuple[str, ...] = tuple(
+        c.strip()
+        for c in os.environ.get("YTDLP_YOUTUBE_PLAYER_CLIENTS", "").split(",")
+        if c.strip()
+    )
+    YTDLP_PO_TOKEN: str = os.environ.get("YTDLP_PO_TOKEN", "").strip()
+
     # CORS origins (explicit allowlist + optional scoped regex; wildcards rejected)
     ALLOWED_ORIGINS: list[str | re.Pattern[str]] = _parse_origins()

@@ -315,6 +315,19 @@ export function VideoResultCard({
             </div>
           </div>
 
+          {/* Honest notice when the source platform returned only video-only (muted) streams */}
+          {activeTab === 'video' &&
+            videoFormats.length > 0 &&
+            videoFormats.every((f) => !f.has_audio) && (
+              <div
+                role="status"
+                className="flex items-start gap-2.5 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs sm:text-sm text-amber-900"
+              >
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" aria-hidden="true" />
+                <p className="leading-relaxed">{t.result.noAudioNotice}</p>
+              </div>
+            )}
+
           {/* Selectable Quality Rows */}
           {visibleFormats.length === 0 ? (
             <div className="rounded-2xl border border-slate-200 bg-slate-50 px-4 py-6 text-center text-sm text-slate-500">

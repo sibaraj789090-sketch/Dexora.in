@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from 'node:child_process';
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -12,6 +12,8 @@ const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT || 3000);
 const FLASK_HOST = process.env.FLASK_HOST || '127.0.0.1';
+const FLASK_CONNECT_HOST =
+  FLASK_HOST === '0.0.0.0' || FLASK_HOST === '::' ? '127.0.0.1' : FLASK_HOST;
 const FLASK_PORT = Number(process.env.FLASK_PORT || 5001);
 const IS_PROD = process.env.NODE_ENV === 'production';
 
@@ -28,7 +30,7 @@ function waitForFlask(timeoutMs = 15000): Promise<boolean> {
       }
       const req = http.get(
         {
-          hostname: FLASK_HOST,
+          hostname: FLASK_CONNECT_HOST,
           port: FLASK_PORT,
           path: '/api/health',
           timeout: 1000,
@@ -52,22 +54,48 @@ function waitForFlask(timeoutMs = 15000): Promise<boolean> {
   });
 }
 
-function resolvePythonBin(): string {
-  if (process.env.PYTHON_BIN) {
-    return process.env.PYTHON_BIN;
+function pythonHasFlask(pythonBin: string): boolean {
+  try {
+    const check = spawnSync(pythonBin, ['-c', 'import flask'], {
+      stdio: 'ignore',
+      timeout: 4000,
+    });
+    return check.status === 0;
+  } catch {
+    return false;
   }
-  const candidates = [
+}
+
+function resolvePythonBin(): string {
+  const envBin = (process.env.PYTHON_BIN || '').trim();
+  const venvCandidates = [
     path.resolve(__dirname, 'backend', '.venv', 'bin', 'python'),
     path.resolve(__dirname, '.venv', 'bin', 'python'),
     path.resolve(__dirname, 'backend', '.venv', 'Scripts', 'python.exe'),
     path.resolve(__dirname, '.venv', 'Scripts', 'python.exe'),
-  ];
-  for (const candidate of candidates) {
-    if (fs.existsSync(candidate)) {
+  ].filter((candidate) => fs.existsSync(candidate));
+
+  const isGenericEnvBin = !envBin || envBin === 'python' || envBin === 'python3';
+  const orderedCandidates: string[] = [];
+
+  if (envBin && !isGenericEnvBin) {
+    orderedCandidates.push(envBin);
+  }
+  orderedCandidates.push(...venvCandidates);
+  if (envBin && isGenericEnvBin) {
+    orderedCandidates.push(envBin);
+  }
+  if (!orderedCandidates.includes('python3')) {
+    orderedCandidates.push('python3');
+  }
+
+  for (const candidate of orderedCandidates) {
+    if (pythonHasFlask(candidate)) {
       return candidate;
     }
   }
-  return 'python3';
+
+  return venvCandidates[0] || envBin || 'python3';
 }
 
 function startFlaskBackend(): void {
@@ -126,15 +154,15 @@ async function createServer() {
   const ready = await waitForFlask(15000);
   if (!ready) {
     console.warn(
-      `[server] Flask API did not respond on http://${FLASK_HOST}:${FLASK_PORT} within startup window. Verify Python dependencies are installed (pip install -r requirements.txt).`
+      `[server] Flask API did not respond on http://${FLASK_CONNECT_HOST}:${FLASK_PORT} within startup window. Verify Python dependencies are installed (pip install -r requirements.txt).`
     );
   } else {
-    console.log(`[server] Flask API ready on http://${FLASK_HOST}:${FLASK_PORT}`);
+    console.log(`[server] Flask API ready on http://${FLASK_CONNECT_HOST}:${FLASK_PORT}`);
   }
 
   const proxyToFlask = (targetPath: string, req: express.Request, res: express.Response) => {
     const headers: http.OutgoingHttpHeaders = { ...req.headers };
-    headers.host = `${FLASK_HOST}:${FLASK_PORT}`;
+    headers.host = `${FLASK_CONNECT_HOST}:${FLASK_PORT}`;
     const clientIp = req.ip || req.socket.remoteAddress || '';
     if (clientIp) {
       headers['x-forwarded-for'] = req.headers['x-forwarded-for']
@@ -144,7 +172,7 @@ async function createServer() {
 
     const proxyReq = http.request(
       {
-        hostname: FLASK_HOST,
+        hostname: FLASK_CONNECT_HOST,
         port: FLASK_PORT,
         path: targetPath,
         method: req.method,

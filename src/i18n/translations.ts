@@ -55,6 +55,7 @@ export interface TranslationStrings {
     exceedsLimit: string;
     mergedLabel: string;
     videoOnlyLabel: string;
+    noAudioNotice: string;
     noFormatsInTab: string;
     viewsSuffix: string;
     maxLimitNote: string;
@@ -215,6 +216,8 @@ export const TRANSLATIONS: Record<Language, TranslationStrings> = {
       exceedsLimit: 'Over server size limit',
       mergedLabel: 'Audio merged',
       videoOnlyLabel: 'Video only (no audio track)',
+      noAudioNotice:
+        'No audio track was provided by the platform for this video. Downloading will save a video-only (muted) MP4 file.',
       noFormatsInTab: 'No formats available in this category for this video.',
       viewsSuffix: 'views',
       maxLimitNote: 'Server file limit',
@@ -497,6 +500,8 @@ export const TRANSLATIONS: Record<Language, TranslationStrings> = {
       exceedsLimit: 'सर्वर सीमा से अधिक',
       mergedLabel: 'ऑडियो सहित',
       videoOnlyLabel: 'केवल वीडियो (बिना ऑडियो)',
+      noAudioNotice:
+        'इस वीडियो के लिए प्लेटफ़ॉर्म से कोई ऑडियो ट्रैक उपलब्ध नहीं हुआ। डाउनलोड करने पर बिना आवाज़ (muted) वाला वीडियो-ओनली MP4 सेव होगा।',
       noFormatsInTab: 'इस वीडियो के लिए इस श्रेणी में कोई फ़ॉर्मैट उपलब्ध नहीं है।',
       viewsSuffix: 'व्यूज़',
       maxLimitNote: 'अधिकतम फ़ाइल सीमा',
