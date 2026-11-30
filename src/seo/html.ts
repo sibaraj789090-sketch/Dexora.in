@@ -5,8 +5,10 @@ import {
   SEO_PAGES,
   SITE_NAME,
   buildPageJsonLd,
+  isInfoRoutePath,
   type SeoPageConfig,
 } from './pages.ts';
+import { INFO_PAGE_CONTENT } from './infoPages.ts';
 
 function escapeHtml(value: string): string {
   return value
@@ -71,13 +73,28 @@ function buildNoscriptFallback(page: SeoPageConfig): string {
       `<li><a href="${escapeHtml(entry.path)}">${escapeHtml(entry.breadcrumbLabel)}</a></li>`
   ).join('');
 
+  if (isInfoRoutePath(page.path)) {
+    const info = INFO_PAGE_CONTENT[page.path].en;
+    const sectionsHtml = info.sections
+      .map((sec) => {
+        const paras = sec.paragraphs.map((p) => `<p>${escapeHtml(p)}</p>`).join('');
+        const bullets = sec.bullets
+          ? `<ul>${sec.bullets.map((b) => `<li>${escapeHtml(b)}</li>`).join('')}</ul>`
+          : '';
+        return `<h2>${escapeHtml(sec.heading)}</h2>${paras}${bullets}`;
+      })
+      .join('');
+
+    return `<noscript id="daxora-seo-fallback"><main style="max-width:860px;margin:24px auto;padding:0 16px;font-family:system-ui,sans-serif;line-height:1.6"><h1>${escapeHtml(info.h1)}</h1><p>${escapeHtml(info.lead)}</p>${sectionsHtml}<nav aria-label="Daxora site links"><ul>${navLinks}</ul></nav></main></noscript>`;
+  }
+
   if (!page.platform) {
     const homeFaqsHtml = HOME_FAQS.en.map(
       (faq) =>
         `<dt><strong>${escapeHtml(faq.question)}</strong></dt><dd>${escapeHtml(faq.answer)}</dd>`
     ).join('');
 
-    return `<noscript id="daxora-seo-fallback"><main style="max-width:860px;margin:24px auto;padding:0 16px;font-family:system-ui,sans-serif;line-height:1.6"><h1>${escapeHtml(page.h1)}</h1><p>${escapeHtml(page.description)}</p><h2>Supported Platforms</h2><nav aria-label="Daxora platform downloaders"><ul>${navLinks}</ul></nav><h2>Frequently Asked Questions</h2><dl>${homeFaqsHtml}</dl></main></noscript>`;
+    return `<noscript id="daxora-seo-fallback"><main style="max-width:860px;margin:24px auto;padding:0 16px;font-family:system-ui,sans-serif;line-height:1.6"><h1>${escapeHtml(page.h1)}</h1><p>${escapeHtml(page.description)}</p><h2>Supported Platforms &amp; Site Pages</h2><nav aria-label="Daxora site pages"><ul>${navLinks}</ul></nav><h2>Frequently Asked Questions</h2><dl>${homeFaqsHtml}</dl></main></noscript>`;
   }
 
   const content = PLATFORM_LANDING_CONTENT[page.platform].en;

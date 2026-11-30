@@ -55,7 +55,31 @@
       "destination": "/facebook-video-downloader.html"
     },
     {
-      "source": "/((?!api/|assets/|sitemap\\.xml$|robots\\.txt$|manifest\\.webmanifest$|favicon\\.svg$|og-image\\.jpg$|youtube-video-downloader(?:\\.html)?$|instagram-reels-downloader(?:\\.html)?$|facebook-video-downloader(?:\\.html)?$).*)",
+      "source": "/about",
+      "destination": "/about.html"
+    },
+    {
+      "source": "/privacy-policy",
+      "destination": "/privacy-policy.html"
+    },
+    {
+      "source": "/contact",
+      "destination": "/contact.html"
+    },
+    {
+      "source": "/terms-and-conditions",
+      "destination": "/terms-and-conditions.html"
+    },
+    {
+      "source": "/dmca",
+      "destination": "/dmca.html"
+    },
+    {
+      "source": "/disclaimer",
+      "destination": "/disclaimer.html"
+    },
+    {
+      "source": "/((?!api/|assets/|sitemap\\.xml$|robots\\.txt$|manifest\\.webmanifest$|favicon\\.svg$|og-image\\.jpg$|youtube-video-downloader(?:\\.html)?$|instagram-reels-downloader(?:\\.html)?$|facebook-video-downloader(?:\\.html)?$|about(?:\\.html)?$|privacy-policy(?:\\.html)?$|contact(?:\\.html)?$|terms-and-conditions(?:\\.html)?$|dmca(?:\\.html)?$|disclaimer(?:\\.html)?$).*)",
       "destination": "/index.html"
     }
   ]

@@ -13,29 +13,45 @@ export function normalizeConfiguredEmail(value?: string | null): string {
   return CONFIGURED_EMAIL_RE.test(trimmed) ? trimmed : '';
 }
 
-function resolveDefaultContactEmail(): string {
+function readEnvVar(key: string): string {
   const fromVite =
     typeof import.meta !== 'undefined' &&
     typeof (import.meta as ImportMeta & { env?: Record<string, string | undefined> }).env !==
       'undefined'
-      ? (import.meta as ImportMeta & { env?: Record<string, string | undefined> }).env
-          ?.VITE_CONTACT_EMAIL
+      ? (import.meta as ImportMeta & { env?: Record<string, string | undefined> }).env?.[key]
       : undefined;
 
   const fromProcess =
-    typeof process !== 'undefined' && process.env ? process.env.VITE_CONTACT_EMAIL : undefined;
+    typeof process !== 'undefined' && process.env ? process.env[key] : undefined;
 
-  return normalizeConfiguredEmail(fromVite || fromProcess);
+  return (fromVite || fromProcess || '').trim();
 }
 
-// Configurable via VITE_CONTACT_EMAIL; remains empty until a real address is provided.
-export const CONTACT_EMAIL = resolveDefaultContactEmail();
+// Configurable via environment variables; remain empty until real owner details are provided.
+export const CONTACT_EMAIL = normalizeConfiguredEmail(readEnvVar('VITE_CONTACT_EMAIL'));
+export const DMCA_EMAIL =
+  normalizeConfiguredEmail(readEnvVar('VITE_DMCA_EMAIL')) || CONTACT_EMAIL;
+export const OPERATOR_NAME = readEnvVar('VITE_OPERATOR_NAME');
+export const BUSINESS_LOCATION = readEnvVar('VITE_BUSINESS_LOCATION');
+// Remains empty until Google AdSense approval is granted. Never hardcode fake publisher IDs.
+export const ADSENSE_CLIENT_ID = readEnvVar('VITE_ADSENSE_CLIENT_ID');
+
+export type InfoRoutePath =
+  | '/about'
+  | '/privacy-policy'
+  | '/contact'
+  | '/terms-and-conditions'
+  | '/dmca'
+  | '/disclaimer';
 
 export type PageRoutePath =
   | '/'
   | '/youtube-video-downloader'
   | '/instagram-reels-downloader'
-  | '/facebook-video-downloader';
+  | '/facebook-video-downloader'
+  | InfoRoutePath;
+
+export type SeoPageKind = 'home' | 'platform' | 'info';
 
 export interface SeoFaqItem {
   question: string;
@@ -44,6 +60,7 @@ export interface SeoFaqItem {
 
 export interface SeoPageConfig {
   path: PageRoutePath;
+  kind: SeoPageKind;
   platform: SupportedPlatform | null;
   canonicalUrl: string;
   title: string;
@@ -158,6 +175,7 @@ export const HOME_FAQS: Record<Language, SeoFaqItem[]> = {
 export const SEO_PAGES: readonly SeoPageConfig[] = [
   {
     path: '/',
+    kind: 'home',
     platform: null,
     canonicalUrl: `${CANONICAL_ORIGIN}/`,
     title: 'Daxora – Video Downloader for YouTube, Reels & Facebook',
@@ -173,6 +191,7 @@ export const SEO_PAGES: readonly SeoPageConfig[] = [
   },
   {
     path: '/youtube-video-downloader',
+    kind: 'platform',
     platform: 'youtube',
     canonicalUrl: `${CANONICAL_ORIGIN}/youtube-video-downloader`,
     title: 'YouTube Video Downloader – Save MP4 & Audio | Daxora',
@@ -188,6 +207,7 @@ export const SEO_PAGES: readonly SeoPageConfig[] = [
   },
   {
     path: '/instagram-reels-downloader',
+    kind: 'platform',
     platform: 'instagram',
     canonicalUrl: `${CANONICAL_ORIGIN}/instagram-reels-downloader`,
     title: 'Instagram Reels Downloader with Audio (MP4) | Daxora',
@@ -203,6 +223,7 @@ export const SEO_PAGES: readonly SeoPageConfig[] = [
   },
   {
     path: '/facebook-video-downloader',
+    kind: 'platform',
     platform: 'facebook',
     canonicalUrl: `${CANONICAL_ORIGIN}/facebook-video-downloader`,
     title: 'Facebook Video & Reels Downloader in MP4 | Daxora',
@@ -216,7 +237,122 @@ export const SEO_PAGES: readonly SeoPageConfig[] = [
     breadcrumbLabel: 'Facebook Video Downloader',
     shortNavLabel: 'Facebook Downloader',
   },
+  {
+    path: '/about',
+    kind: 'info',
+    platform: null,
+    canonicalUrl: `${CANONICAL_ORIGIN}/about`,
+    title: 'About Us – How Daxora Works & Our Principles | Daxora',
+    description:
+      'Learn what Daxora is, how our browser-based video saving tool handles public links, temporary file cleanup, privacy, and authorized-use rules.',
+    ogImageAlt: 'About Daxora — Independent browser-based video saving utility',
+    h1: 'About Daxora',
+    lastmod: DEFAULT_LASTMOD,
+    changefreq: 'monthly',
+    priority: '0.7',
+    breadcrumbLabel: 'About Us',
+    shortNavLabel: 'About Us',
+  },
+  {
+    path: '/privacy-policy',
+    kind: 'info',
+    platform: null,
+    canonicalUrl: `${CANONICAL_ORIGIN}/privacy-policy`,
+    title: 'Privacy Policy – Data, Logs & Cookies | Daxora',
+    description:
+      'Read Daxora’s Privacy Policy detailing transient URL processing, automatic file deletion, server logs, cookie preferences, and user privacy rights.',
+    ogImageAlt: 'Daxora Privacy Policy — Data protection and cookie disclosures',
+    h1: 'Privacy Policy',
+    lastmod: DEFAULT_LASTMOD,
+    changefreq: 'monthly',
+    priority: '0.6',
+    breadcrumbLabel: 'Privacy Policy',
+    shortNavLabel: 'Privacy Policy',
+  },
+  {
+    path: '/contact',
+    kind: 'info',
+    platform: null,
+    canonicalUrl: `${CANONICAL_ORIGIN}/contact`,
+    title: 'Contact Us – Support, Privacy & Legal Inquiries | Daxora',
+    description:
+      'Find official support channels for technical issues, broken public link reports, privacy requests, and copyright or DMCA notices on Daxora.',
+    ogImageAlt: 'Contact Daxora — Support, privacy, and copyright inquiry channels',
+    h1: 'Contact Us',
+    lastmod: DEFAULT_LASTMOD,
+    changefreq: 'monthly',
+    priority: '0.7',
+    breadcrumbLabel: 'Contact Us',
+    shortNavLabel: 'Contact Us',
+  },
+  {
+    path: '/terms-and-conditions',
+    kind: 'info',
+    platform: null,
+    canonicalUrl: `${CANONICAL_ORIGIN}/terms-and-conditions`,
+    title: 'Terms and Conditions – Acceptable Use | Daxora',
+    description:
+      'Review Daxora’s Terms and Conditions covering authorized public content use, prohibited actions, intellectual property, and service limitations.',
+    ogImageAlt: 'Daxora Terms and Conditions — Acceptable use policy',
+    h1: 'Terms and Conditions',
+    lastmod: DEFAULT_LASTMOD,
+    changefreq: 'monthly',
+    priority: '0.6',
+    breadcrumbLabel: 'Terms and Conditions',
+    shortNavLabel: 'Terms & Conditions',
+  },
+  {
+    path: '/dmca',
+    kind: 'info',
+    platform: null,
+    canonicalUrl: `${CANONICAL_ORIGIN}/dmca`,
+    title: 'Copyright & DMCA Policy – Reporting Guide | Daxora',
+    description:
+      'Understand Daxora’s zero-hosting copyright policy, authorized-use safeguards, and how rights holders can submit a valid DMCA or copyright complaint.',
+    ogImageAlt: 'Daxora Copyright and DMCA Policy — Rights holder reporting instructions',
+    h1: 'Copyright and DMCA Policy',
+    lastmod: DEFAULT_LASTMOD,
+    changefreq: 'monthly',
+    priority: '0.6',
+    breadcrumbLabel: 'Copyright & DMCA Policy',
+    shortNavLabel: 'Copyright & DMCA',
+  },
+  {
+    path: '/disclaimer',
+    kind: 'info',
+    platform: null,
+    canonicalUrl: `${CANONICAL_ORIGIN}/disclaimer`,
+    title: 'Disclaimer – Independent Utility & Trademarks | Daxora',
+    description:
+      'Read Daxora’s official disclaimer confirming independence from YouTube, Google, Instagram, Facebook, and Meta, plus user legal responsibilities.',
+    ogImageAlt: 'Daxora Disclaimer — Independent utility and third-party trademark notice',
+    h1: 'Disclaimer',
+    lastmod: DEFAULT_LASTMOD,
+    changefreq: 'monthly',
+    priority: '0.6',
+    breadcrumbLabel: 'Disclaimer',
+    shortNavLabel: 'Disclaimer',
+  },
 ] as const;
+
+export const CORE_TOOL_PAGES: readonly SeoPageConfig[] = SEO_PAGES.filter(
+  (page) => page.kind === 'home' || page.kind === 'platform'
+);
+
+export const INFO_PAGES: readonly SeoPageConfig[] = SEO_PAGES.filter(
+  (page) => page.kind === 'info'
+);
+
+export function isInfoRoutePath(path: PageRoutePath): path is InfoRoutePath {
+  return (
+    path === '/about' ||
+    path === '/privacy-policy' ||
+    path === '/contact' ||
+    path === '/terms-and-conditions' ||
+    path === '/dmca' ||
+    path === '/disclaimer'
+  );
+}
 
 export const PLATFORM_TO_PATH: Record<SupportedPlatform, PageRoutePath> = {
   youtube: '/youtube-video-downloader',
@@ -1067,6 +1203,35 @@ export function buildPageJsonLd(
     };
   }
 
+  const webPageType =
+    page.path === '/about'
+      ? 'AboutPage'
+      : page.path === '/contact'
+        ? 'ContactPage'
+        : 'WebPage';
+
+  const webPageNode: Record<string, unknown> = {
+    '@type': webPageType,
+    '@id': webPageId,
+    url: page.canonicalUrl,
+    name: page.title,
+    description: page.description,
+    inLanguage: 'en',
+    isPartOf: {
+      '@id': websiteId,
+    },
+    primaryImageOfPage: {
+      '@type': 'ImageObject',
+      url: OG_IMAGE_URL,
+    },
+  };
+
+  if (page.kind !== 'info') {
+    webPageNode.about = {
+      '@id': webAppId,
+    };
+  }
+
   const graph: Array<Record<string, unknown>> = [
     organizationNode,
     {
@@ -1080,25 +1245,11 @@ export function buildPageJsonLd(
         '@id': orgId,
       },
     },
-    {
-      '@type': 'WebPage',
-      '@id': webPageId,
-      url: page.canonicalUrl,
-      name: page.title,
-      description: page.description,
-      inLanguage: 'en',
-      isPartOf: {
-        '@id': websiteId,
-      },
-      about: {
-        '@id': webAppId,
-      },
-      primaryImageOfPage: {
-        '@type': 'ImageObject',
-        url: OG_IMAGE_URL,
-      },
-    },
-    {
+    webPageNode,
+  ];
+
+  if (page.kind !== 'info') {
+    graph.push({
       '@type': 'WebApplication',
       '@id': webAppId,
       name: page.platform ? `${SITE_NAME} ${page.h1}` : `${SITE_NAME} Social Media Video Downloader`,
@@ -1115,10 +1266,10 @@ export function buildPageJsonLd(
         price: '0',
         priceCurrency: 'USD',
       },
-    },
-  ];
+    });
+  }
 
-  if (page.platform) {
+  if (page.path !== '/') {
     graph.push({
       '@type': 'BreadcrumbList',
       itemListElement: [
@@ -1139,23 +1290,25 @@ export function buildPageJsonLd(
   }
 
   // Only emit FAQPage structured data for FAQs genuinely visible to users on this exact page
-  const visibleFaqs = page.platform
-    ? PLATFORM_LANDING_CONTENT[page.platform].en.faqs
-    : HOME_FAQS.en;
+  if (page.kind !== 'info') {
+    const visibleFaqs = page.platform
+      ? PLATFORM_LANDING_CONTENT[page.platform].en.faqs
+      : HOME_FAQS.en;
 
-  if (visibleFaqs.length > 0) {
-    graph.push({
-      '@type': 'FAQPage',
-      '@id': `${page.canonicalUrl}#faq`,
-      mainEntity: visibleFaqs.map((faq) => ({
-        '@type': 'Question',
-        name: faq.question,
-        acceptedAnswer: {
-          '@type': 'Answer',
-          text: faq.answer,
-        },
-      })),
-    });
+    if (visibleFaqs.length > 0) {
+      graph.push({
+        '@type': 'FAQPage',
+        '@id': `${page.canonicalUrl}#faq`,
+        mainEntity: visibleFaqs.map((faq) => ({
+          '@type': 'Question',
+          name: faq.question,
+          acceptedAnswer: {
+            '@type': 'Answer',
+            text: faq.answer,
+          },
+        })),
+      });
+    }
   }
 
   return {

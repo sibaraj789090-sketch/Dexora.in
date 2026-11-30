@@ -7,6 +7,7 @@ import {
   SEO_PAGES,
   type PageRoutePath,
 } from '../seo/pages';
+import { AdSlot } from './AdSlot';
 import { BrandMark, PlatformIcon } from './PlatformIcons';
 
 interface PlatformLandingContentProps {
@@ -114,6 +115,9 @@ export function PlatformLandingContent({
           ))}
         </div>
       </section>
+
+      {/* Dormant Ad Placement (strictly below fold & away from interactive controls; hidden before approval) */}
+      <AdSlot placement="editorial-mid" />
 
       {/* Step-by-Step Instructions */}
       <section id="how-it-works" className="scroll-mt-24 space-y-8">
@@ -244,11 +248,45 @@ export function PlatformLandingContent({
           <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white text-[#7C3AED] shadow-xs border border-purple-100">
             <ShieldCheck className="h-5 w-5" aria-hidden="true" />
           </div>
-          <div className="space-y-1">
+          <div className="space-y-2">
             <h2 id="authorized-notice-heading" className="text-base font-bold text-slate-900">
               {content.noticeHeading}
             </h2>
             <p className="text-sm leading-relaxed text-slate-600">{content.noticeBody}</p>
+            <p className="text-xs leading-relaxed text-slate-500">
+              {lang === 'en'
+                ? 'Daxora is an independent web utility and is not affiliated with, endorsed by, or sponsored by YouTube, Google, Instagram, Facebook, or Meta.'
+                : 'Daxora एक स्वतंत्र वेब टूल है और YouTube, Google, Instagram, Facebook या Meta से संबद्ध नहीं है।'}
+            </p>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-1 text-xs font-semibold">
+              <a
+                href="/dmca"
+                onClick={(e) => handleLinkClick(e, '/dmca')}
+                className="text-[#7C3AED] hover:underline"
+              >
+                {lang === 'en' ? 'Copyright & DMCA Policy' : 'कॉपीराइट और DMCA नीति'}
+              </a>
+              <span aria-hidden="true" className="text-slate-300">
+                ·
+              </span>
+              <a
+                href="/terms-and-conditions"
+                onClick={(e) => handleLinkClick(e, '/terms-and-conditions')}
+                className="text-[#7C3AED] hover:underline"
+              >
+                {lang === 'en' ? 'Terms and Conditions' : 'नियम और शर्तें'}
+              </a>
+              <span aria-hidden="true" className="text-slate-300">
+                ·
+              </span>
+              <a
+                href="/disclaimer"
+                onClick={(e) => handleLinkClick(e, '/disclaimer')}
+                className="text-[#7C3AED] hover:underline"
+              >
+                {lang === 'en' ? 'Disclaimer' : 'अस्वीकरण'}
+              </a>
+            </div>
           </div>
         </div>
       </section>

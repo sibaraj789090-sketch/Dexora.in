@@ -54,6 +54,7 @@ export interface TranslationStrings {
     sizeUnknown: string;
     exceedsLimit: string;
     mergedLabel: string;
+    videoOnlyLabel: string;
     noFormatsInTab: string;
     viewsSuffix: string;
     maxLimitNote: string;
@@ -213,6 +214,7 @@ export const TRANSLATIONS: Record<Language, TranslationStrings> = {
       sizeUnknown: 'Size varies',
       exceedsLimit: 'Over server size limit',
       mergedLabel: 'Audio merged',
+      videoOnlyLabel: 'Video only (no audio track)',
       noFormatsInTab: 'No formats available in this category for this video.',
       viewsSuffix: 'views',
       maxLimitNote: 'Server file limit',
@@ -364,7 +366,7 @@ export const TRANSLATIONS: Record<Language, TranslationStrings> = {
       missingFields: 'Please fill in your name, email, and message.',
       directEmailNote: 'Direct inquiries',
       emailPendingNotice:
-        'Direct support email will be published here once configured. Use the form above for inquiries.',
+        'Direct support email will be published here once configured by the site owner.',
     },
     installModal: {
       title: 'Install Video Downloader',
@@ -494,6 +496,7 @@ export const TRANSLATIONS: Record<Language, TranslationStrings> = {
       sizeUnknown: 'अनुमानित साइज',
       exceedsLimit: 'सर्वर सीमा से अधिक',
       mergedLabel: 'ऑडियो सहित',
+      videoOnlyLabel: 'केवल वीडियो (बिना ऑडियो)',
       noFormatsInTab: 'इस वीडियो के लिए इस श्रेणी में कोई फ़ॉर्मैट उपलब्ध नहीं है।',
       viewsSuffix: 'व्यूज़',
       maxLimitNote: 'अधिकतम फ़ाइल सीमा',
@@ -633,7 +636,7 @@ export const TRANSLATIONS: Record<Language, TranslationStrings> = {
       missingFields: 'कृपया नाम, ईमेल और संदेश सभी भरें।',
       directEmailNote: 'सीधा संपर्क',
       emailPendingNotice:
-        'सीधा सहायता ईमेल कॉन्फ़िगर होने पर यहाँ दिखाया जाएगा। पूछताछ के लिए ऊपर दिए गए फ़ॉर्म का उपयोग करें।',
+        'सीधा सहायता ईमेल वेबसाइट स्वामी द्वारा कॉन्फ़िगर होते ही यहाँ दिखाया जाएगा।',
     },
     installModal: {
       title: 'Video Downloader इंस्टॉल करें',

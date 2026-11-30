@@ -17,9 +17,16 @@ import yt_dlp
 
 from config import Config
 from services.cleanup import TempStorageManager
-from services.url_validator import ValidatedUrl
+from services.url_validator import UrlValidationError, ValidatedUrl, _assert_public_hostname
 
 logger = logging.getLogger("video_downloader.ytdlp")
+
+
+class _NoImpersonateYoutubeDL(yt_dlp.YoutubeDL):
+    """Fallback YoutubeDL that bypasses curl_cffi impersonation so Instagram falls back to webpage JSON."""
+
+    def _impersonate_target_available(self, target: Any) -> bool:
+        return False
 
 
 class DownloadServiceError(Exception):
@@ -143,6 +150,89 @@ def probe_media_streams(file_path: str) -> dict[str, Any]:
             "audio_codecs": [],
             "streams": [],
         }
+
+    try:
+        payload = json.loads(proc.stdout or "{}")
+    except json.JSONDecodeError:
+        payload = {}
+
+    streams = payload.get("streams") if isinstance(payload, dict) else []
+    if not isinstance(streams, list):
+        streams = []
+
+    video_codecs = [
+        str(s.get("codec_name") or "").lower()
+        for s in streams
+        if isinstance(s, dict) and s.get("codec_type") == "video"
+    ]
+    audio_codecs = [
+        str(s.get("codec_name") or "").lower()
+        for s in streams
+        if isinstance(s, dict) and s.get("codec_type") == "audio"
+    ]
+
+    return {
+        "available": True,
+        "has_video": len(video_codecs) > 0,
+        "has_audio": len(audio_codecs) > 0,
+        "video_codecs": video_codecs,
+        "audio_codecs": audio_codecs,
+        "streams": streams,
+    }
+
+
+def probe_remote_media_streams(media_url: str) -> dict[str, Any]:
+    """Quickly inspect a validated public HTTPS media URL header via ffprobe (no full download)."""
+    probe_bin = ffprobe_path()
+    empty = {
+        "available": False,
+        "has_video": False,
+        "has_audio": False,
+        "video_codecs": [],
+        "audio_codecs": [],
+        "streams": [],
+    }
+    if not probe_bin or not isinstance(media_url, str):
+        return empty
+
+    candidate = media_url.strip()
+    parsed = urlparse(candidate)
+    if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
+        return empty
+    if parsed.port is not None and parsed.port != 443:
+        return empty
+
+    try:
+        _assert_public_hostname(parsed.hostname.lower().rstrip("."))
+    except UrlValidationError:
+        return empty
+
+    try:
+        proc = subprocess.run(
+            [
+                probe_bin,
+                "-v",
+                "error",
+                "-rw_timeout",
+                "5000000",
+                "-show_entries",
+                "stream=index,codec_type,codec_name,channels,sample_rate",
+                "-of",
+                "json",
+                candidate,
+            ],
+            capture_output=True,
+            text=True,
+            timeout=8,
+            shell=False,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        logger.warning("Remote ffprobe skipped: %s", exc)
+        return empty
+
+    if proc.returncode != 0:
+        return {**empty, "available": True}
 
     try:
         payload = json.loads(proc.stdout or "{}")
@@ -624,13 +714,19 @@ def _estimate_size(fmt: dict[str, Any], duration: float | None) -> int | None:
 
 
 def _is_audio_only_format(fmt: dict[str, Any]) -> bool:
-    """Detect audio-only streams including Instagram DASH audio tracks where codec strings may be omitted."""
+    """Detect audio-only streams including Instagram/Facebook DASH audio tracks where codec strings may be omitted."""
     vcodec = str(fmt.get("vcodec") or "").lower()
     acodec = str(fmt.get("acodec") or "").lower()
     video_ext = str(fmt.get("video_ext") or "").lower()
     audio_ext = str(fmt.get("audio_ext") or "").lower()
     ext = str(fmt.get("ext") or "").lower()
+    fmt_id = str(fmt.get("format_id") or "").lower()
+    fmt_note = str(fmt.get("format_note") or "").lower()
     height = fmt.get("height")
+    width = fmt.get("width")
+    abr = fmt.get("abr")
+    asr = fmt.get("asr")
+    audio_channels = fmt.get("audio_channels")
 
     if ext in NON_MEDIA_EXTS:
         return False
@@ -641,11 +737,60 @@ def _is_audio_only_format(fmt: dict[str, Any]) -> bool:
     if explicit_no_video and has_explicit_audio:
         return True
 
+    # Instagram/Facebook DASH audio tracks may omit codec strings in MPD XML
+    has_audio_signals = (
+        (isinstance(abr, (int, float)) and abr > 0)
+        or (isinstance(asr, (int, float)) and asr > 0)
+        or (isinstance(audio_channels, (int, float)) and audio_channels > 0)
+        or "audio" in fmt_note
+        or (fmt_id.startswith("dash") and fmt_id.endswith("a"))
+    )
+    if explicit_no_video and not height and not width and has_audio_signals:
+        return True
+
     # Fallback for audio-only containers without height/vcodec
     if not vcodec and not height and ext in AUDIO_ONLY_EXTS and acodec != "none":
         return True
 
     return False
+
+
+def _has_any_audio_format(info: dict[str, Any], platform: str | None = None) -> bool:
+    """Check whether extracted metadata contains at least one accessible audio or muxed audio+video stream."""
+    raw_formats = info.get("formats") or []
+    _, _, merge_audio = _select_best_audio_formats(raw_formats)
+    if merge_audio is not None:
+        return True
+
+    for fmt in raw_formats:
+        if not isinstance(fmt, dict) or fmt.get("has_drm"):
+            continue
+        fmt_id = str(fmt.get("format_id") or "")
+        ext = str(fmt.get("ext") or "").lower()
+        acodec = str(fmt.get("acodec") or "").lower()
+        if ext in NON_MEDIA_EXTS:
+            continue
+        if acodec and acodec not in ("none", "unknown"):
+            return True
+        if (
+            platform == "instagram"
+            and not fmt_id.lower().startswith("dash")
+            and ext in ("mp4", "mov")
+            and acodec != "none"
+        ):
+            return True
+    return False
+
+
+def _select_best_playlist_entry(entries: list[Any], platform: str | None = None) -> dict[str, Any] | None:
+    """For carousel/multi-video posts, prefer the first video entry with audio, otherwise first with formats."""
+    valid_entries = [e for e in entries if isinstance(e, dict) and (e.get("formats") or e.get("url"))]
+    if not valid_entries:
+        return None
+    for entry in valid_entries:
+        if _has_any_audio_format(entry, platform=platform):
+            return entry
+    return valid_entries[0]
 
 
 def _select_best_audio_formats(
@@ -702,7 +847,36 @@ def _normalize_formats(
 
     video_by_height: dict[int, dict[str, Any]] = {}
     fallback_video_options: list[dict[str, Any]] = []
-    saw_video_without_audio = False
+    silent_video_by_height: dict[int, dict[str, Any]] = {}
+    silent_fallback_options: list[dict[str, Any]] = []
+
+    # When Instagram reports acodec="none" on progressive MP4s and provides no DASH audio,
+    # probe the first progressive MP4 header quickly to catch misreported GraphQL has_audio=False.
+    progressive_ig_verified_audio = False
+    if platform == "instagram" and not merge_audio_id:
+        for candidate in raw_formats:
+            if not isinstance(candidate, dict) or candidate.get("has_drm"):
+                continue
+            cand_id = str(candidate.get("format_id") or "")
+            cand_ext = str(candidate.get("ext") or "").lower()
+            cand_acodec = str(candidate.get("acodec") or "").lower()
+            cand_url = candidate.get("url")
+            if (
+                cand_url
+                and not cand_id.lower().startswith("dash")
+                and cand_ext in ("mp4", "mov")
+                and cand_acodec == "none"
+                and not _is_audio_only_format(candidate)
+            ):
+                remote_probe = probe_remote_media_streams(str(cand_url))
+                if remote_probe.get("available") and remote_probe.get("has_audio"):
+                    progressive_ig_verified_audio = True
+                    logger.info(
+                        "Remote ffprobe confirmed real audio in Instagram progressive format=%s (%s)",
+                        cand_id,
+                        remote_probe.get("audio_codecs"),
+                    )
+                break
 
     for fmt in raw_formats:
         if not isinstance(fmt, dict) or fmt.get("has_drm"):
@@ -745,24 +919,50 @@ def _normalize_formats(
 
         # Determine audio presence carefully:
         # - Instagram progressive video_versions sets acodec=None (with audio_ext="none") when audio IS present,
-        #   and acodec="none" when Instagram explicitly reports has_audio=False.
-        # - For DASH/split tracks, acodec=="none" or audio_ext=="none" means video-only (MUST merge with audio).
+        #   and acodec="none" when Instagram reports has_audio=False (unless remote ffprobe proved audio exists).
+        # - For DASH/split tracks, acodec=="none" or audio_ext=="none" means video-only (merge with audio when available).
         if is_progressive_ig_mp4:
-            has_audio = acodec != "none"
+            has_audio = (acodec != "none") or progressive_ig_verified_audio
         elif acodec == "none" or (audio_ext == "none" and not acodec):
             has_audio = False
         elif acodec and acodec not in ("none", "unknown"):
             has_audio = True
         else:
-            # Unknown audio state on a DASH/split track: require merge so we never deliver a silent MP4
             has_audio = False
 
         fps = fmt.get("fps")
         v_size = _estimate_size(fmt, duration)
 
         needs_merge = not has_audio
-        if needs_merge and not (ffmpeg_ok and merge_audio_id):
-            saw_video_without_audio = True
+        can_merge = bool(ffmpeg_ok and merge_audio_id)
+
+        if needs_merge and not can_merge:
+            # Keep as a clearly-labeled silent/video-only fallback so genuinely silent Reels remain downloadable
+            is_mp4_s = 1 if ext == "mp4" else 0
+            is_h264_s = 1 if ("avc" in vcodec or "h264" in vcodec or is_progressive_ig_mp4) else 0
+            tbr_s = float(fmt.get("tbr") or 0)
+            silent_score = (is_mp4_s * 1000) + (is_h264_s * 400) + min(tbr_s, 200)
+            fallback_note_s = fmt.get("format_note") or ("Original MP4" if is_progressive_ig_mp4 else None)
+            silent_opt = {
+                "format_id": fmt_id_str,
+                "kind": "video",
+                "quality": _quality_label(height, fallback_note_s),
+                "height": int(height) if isinstance(height, (int, float)) else 0,
+                "ext": "mp4" if ext == "mp4" else ext,
+                "filesize": v_size,
+                "fps": int(round(fps)) if isinstance(fps, (int, float)) and fps > 0 else None,
+                "has_audio": False,
+                "needs_merge": False,
+                "exceeds_limit": bool(v_size and v_size > max_bytes),
+                "_score": silent_score,
+            }
+            if isinstance(height, (int, float)) and height > 0:
+                h_key = int(height)
+                existing_s = silent_video_by_height.get(h_key)
+                if existing_s is None or silent_opt["_score"] > existing_s["_score"]:
+                    silent_video_by_height[h_key] = silent_opt
+            else:
+                silent_fallback_options.append(silent_opt)
             continue
 
         effective_format_id = f"{fmt_id_str}+{merge_audio_id}" if needs_merge else fmt_id_str
@@ -827,14 +1027,42 @@ def _normalize_formats(
             if best_progressive:
                 video_options.append(best_progressive[0])
 
-    # Single-stream fallback ONLY when yt-dlp returned a direct stream that is NOT explicitly muted
-    info_acodec = str(info.get("acodec") or "").lower()
-    if not video_options and info.get("url") and not info.get("has_drm") and info_acodec != "none":
+    # If no audio-bearing video streams exist, expose real video-only MP4 options honestly (has_audio=False)
+    # unless FFmpeg is missing while an audio stream actually exists to merge.
+    if not video_options and (silent_video_by_height or silent_fallback_options):
+        if platform == "instagram" and merge_audio_id and not ffmpeg_ok:
+            raise DownloadServiceError(
+                "AUDIO_MERGE_FAILED",
+                "FFmpeg is required on the server to merge Instagram audio and video streams.",
+                http_status=500,
+            )
+        silent_sorted = sorted(
+            silent_video_by_height.values(),
+            key=lambda item: (item["height"], item["_score"]),
+            reverse=True,
+        )
+        if not silent_sorted and silent_fallback_options:
+            silent_sorted = sorted(
+                silent_fallback_options, key=lambda x: x["_score"], reverse=True
+            )[:3]
+        elif platform == "instagram" and silent_fallback_options:
+            best_silent_prog = sorted(
+                silent_fallback_options, key=lambda x: x["_score"], reverse=True
+            )
+            if best_silent_prog:
+                silent_sorted.append(best_silent_prog[0])
+        video_options = silent_sorted
+
+    # Single-stream fallback when yt-dlp returned only a direct stream without a formats table
+    if not video_options and info.get("url") and not info.get("has_drm"):
+        info_acodec = str(info.get("acodec") or "").lower()
         fallback_fid = str(info.get("format_id") or "best")
         needs_merge = False
+        has_audio_flag = info_acodec != "none"
         if platform == "instagram" and fallback_fid.lower().startswith("dash") and ffmpeg_ok and merge_audio_id:
             fallback_fid = f"{fallback_fid}+{merge_audio_id}"
             needs_merge = True
+            has_audio_flag = True
         video_options = [
             {
                 "format_id": fallback_fid,
@@ -844,26 +1072,12 @@ def _normalize_formats(
                 "ext": (info.get("ext") or "mp4").lower(),
                 "filesize": _estimate_size(info, duration),
                 "fps": None,
-                "has_audio": True,
+                "has_audio": has_audio_flag,
                 "needs_merge": needs_merge,
                 "exceeds_limit": False,
                 "_score": 0,
             }
         ]
-
-    # If Instagram only returned video-only tracks with zero accessible audio tracks (or FFmpeg missing), fail honestly
-    if platform == "instagram" and not video_options and saw_video_without_audio:
-        if merge_audio_id and not ffmpeg_ok:
-            raise DownloadServiceError(
-                "AUDIO_MERGE_FAILED",
-                "FFmpeg is required on the server to merge Instagram audio and video streams.",
-                http_status=500,
-            )
-        raise DownloadServiceError(
-            "NO_AUDIO_STREAM",
-            "Instagram did not provide an accessible audio stream for this Reel, or the video has no audio track.",
-            http_status=422,
-        )
 
     # Audio-only options
     audio_options: list[dict[str, Any]] = []
@@ -991,24 +1205,51 @@ class VideoDownloaderService:
             opts = self._base_ydl_opts(ydl_logger)
             opts["skip_download"] = True
             logger.info("Analyzing %s URL via yt-dlp %s", validated.platform, yt_dlp.version.__version__)
-            with yt_dlp.YoutubeDL(opts) as ydl:
-                info = ydl.extract_info(validated.normalized_url, download=False)
-                if not isinstance(info, dict):
+
+            def _unwrap_info(raw_info: Any) -> dict[str, Any]:
+                if not isinstance(raw_info, dict):
                     raise DownloadServiceError(
                         "VIDEO_UNAVAILABLE",
                         "Could not read video metadata from this link.",
                         http_status=404,
                     )
-                if info.get("_type") == "playlist":
-                    entries = info.get("entries") or []
-                    if not entries:
+                if raw_info.get("_type") == "playlist":
+                    entries = raw_info.get("entries") or []
+                    chosen = _select_best_playlist_entry(entries, platform=validated.platform)
+                    if not chosen:
                         raise DownloadServiceError(
                             "VIDEO_UNAVAILABLE",
                             "No playable public video was found at this link.",
                             http_status=404,
                         )
-                    info = entries[0]
-                return info
+                    return chosen
+                return raw_info
+
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                info = _unwrap_info(ydl.extract_info(validated.normalized_url, download=False))
+
+            # Instagram GraphQL (via curl_cffi impersonation) sometimes strips audio streams on Reels
+            # where the standard webpage JSON still includes full DASH audio + muxed MP4 audio.
+            if validated.platform == "instagram" and not _has_any_audio_format(info, platform="instagram"):
+                logger.info(
+                    "Instagram primary extraction returned no audio streams; trying webpage fallback extraction"
+                )
+                try:
+                    fallback_logger = _CapturingLogger(context="analyze:instagram-fallback")
+                    fallback_opts = self._base_ydl_opts(fallback_logger)
+                    fallback_opts["skip_download"] = True
+                    fallback_opts["socket_timeout"] = min(Config.SOCKET_TIMEOUT_SECONDS, 10)
+                    with _NoImpersonateYoutubeDL(fallback_opts) as fallback_ydl:
+                        alt_info = _unwrap_info(
+                            fallback_ydl.extract_info(validated.normalized_url, download=False)
+                        )
+                    if _has_any_audio_format(alt_info, platform="instagram"):
+                        logger.info("Instagram webpage fallback recovered accessible audio stream(s)")
+                        return alt_info
+                except Exception as fb_exc:
+                    logger.info("Instagram webpage fallback did not recover audio: %s", fb_exc)
+
+            return info
 
         future = self._analyze_pool.submit(_extract)
         try:
@@ -1197,8 +1438,28 @@ class VideoDownloaderService:
                 job.status = "downloading"
                 job.updated_at = time.time()
 
-            with yt_dlp.YoutubeDL(opts) as ydl:
-                info = ydl.extract_info(job.url, download=True)
+            try:
+                with yt_dlp.YoutubeDL(opts) as ydl:
+                    info = ydl.extract_info(job.url, download=True)
+            except Exception as primary_exc:
+                if (
+                    job.platform == "instagram"
+                    and "requested format is not available" in str(primary_exc).lower()
+                ):
+                    logger.info(
+                        "Retrying Instagram download [job=%s] via webpage fallback extractor for format=%s",
+                        job.job_id[:8],
+                        effective_format,
+                    )
+                    with _NoImpersonateYoutubeDL(opts) as fallback_ydl:
+                        info = fallback_ydl.extract_info(job.url, download=True)
+                else:
+                    raise
+
+            if isinstance(info, dict) and info.get("_type") == "playlist":
+                chosen_entry = _select_best_playlist_entry(info.get("entries") or [], platform=job.platform)
+                if chosen_entry:
+                    info = chosen_entry
 
             if job._cancel_requested:
                 raise _JobCancelledError()
@@ -1292,84 +1553,159 @@ class VideoDownloaderService:
                             probe["audio_codecs"],
                         )
 
-                # Fallback 2 (Instagram): Try combined progressive MP4 stream if DASH audio was unavailable
-                if not probe["has_audio"] and job.platform == "instagram" and isinstance(raw_formats, list):
-                    progressive_candidates = [
-                        str(fmt.get("format_id"))
-                        for fmt in raw_formats
-                        if isinstance(fmt, dict)
-                        and fmt.get("format_id")
-                        and not str(fmt.get("format_id")).lower().startswith("dash")
-                        and str(fmt.get("ext") or "").lower() in ("mp4", "mov")
-                        and str(fmt.get("acodec") or "").lower() != "none"
-                        and not _is_audio_only_format(fmt)
-                        and str(fmt.get("format_id")) != job.format_id
-                    ]
-                    for prog_fid in progressive_candidates[:2]:
-                        logger.info(
-                            "Trying combined Instagram progressive fallback format=%s [job=%s]",
-                            prog_fid,
-                            job.job_id[:8],
-                        )
-                        fallback_dir = self.temp_manager.ensure_confined_path(
-                            os.path.join(job_dir, f"prog_fallback_{re.sub(r'[^a-zA-Z0-9_-]', '_', prog_fid)}")
-                        )
-                        os.makedirs(fallback_dir, mode=0o700, exist_ok=True)
-                        prog_opts = self._base_ydl_opts(ydl_logger)
-                        prog_opts.update(
-                            {
-                                "format": prog_fid,
-                                "outtmpl": os.path.join(fallback_dir, "media.%(ext)s"),
-                                "restrictfilenames": True,
-                            }
-                        )
+                # Fallback 2 (Instagram): Try webpage-extracted DASH audio or progressive MP4 (muxing audio onto HD video if available)
+                if not probe["has_audio"] and job.platform == "instagram":
+                    # 2a. If primary GraphQL info lacked DASH audio, check webpage extractor for a DASH audio track
+                    if not fallback_audio_id and has_ffmpeg():
                         try:
-                            with yt_dlp.YoutubeDL(prog_opts) as prog_ydl:
-                                prog_ydl.extract_info(job.url, download=True)
-                            prog_files = [
-                                os.path.join(fallback_dir, name)
-                                for name in os.listdir(fallback_dir)
-                                if os.path.isfile(os.path.join(fallback_dir, name))
-                                and not name.endswith(".part")
-                                and not name.endswith(".ytdl")
-                            ]
-                            if prog_files:
-                                prog_path = self.temp_manager.ensure_confined_path(
-                                    max(prog_files, key=lambda p: os.path.getsize(p))
+                            alt_opts = self._base_ydl_opts(ydl_logger)
+                            alt_opts["skip_download"] = True
+                            with _NoImpersonateYoutubeDL(alt_opts) as alt_ydl:
+                                alt_meta = alt_ydl.extract_info(job.url, download=False)
+                            if isinstance(alt_meta, dict) and alt_meta.get("_type") == "playlist":
+                                alt_meta = _select_best_playlist_entry(
+                                    alt_meta.get("entries") or [], platform="instagram"
                                 )
-                                prog_probe = probe_media_streams(prog_path)
-                                if prog_probe["available"] and prog_probe["has_video"] and prog_probe["has_audio"]:
-                                    confined_path = prog_path
-                                    probe = prog_probe
-                                    logger.info(
-                                        "Instagram combined fallback succeeded [job=%s] format=%s v=%s a=%s",
-                                        job.job_id[:8],
-                                        prog_fid,
-                                        probe["video_codecs"],
-                                        probe["audio_codecs"],
+                            alt_formats = alt_meta.get("formats") if isinstance(alt_meta, dict) else []
+                            _, _, alt_audio = _select_best_audio_formats(alt_formats or [])
+                            alt_audio_id = alt_audio.get("format_id") if alt_audio else None
+                            if alt_audio_id:
+                                logger.info(
+                                    "Webpage fallback found Instagram audio track %s [job=%s]; downloading & merging",
+                                    alt_audio_id,
+                                    job.job_id[:8],
+                                )
+                                alt_audio_dir = self.temp_manager.ensure_confined_path(
+                                    os.path.join(job_dir, "alt_audio_track")
+                                )
+                                os.makedirs(alt_audio_dir, mode=0o700, exist_ok=True)
+                                alt_dl_opts = self._base_ydl_opts(ydl_logger)
+                                alt_dl_opts.update(
+                                    {
+                                        "format": str(alt_audio_id),
+                                        "outtmpl": os.path.join(alt_audio_dir, "audio.%(ext)s"),
+                                        "restrictfilenames": True,
+                                    }
+                                )
+                                with _NoImpersonateYoutubeDL(alt_dl_opts) as alt_dl_ydl:
+                                    alt_dl_ydl.extract_info(job.url, download=True)
+                                alt_audio_files = [
+                                    os.path.join(alt_audio_dir, name)
+                                    for name in os.listdir(alt_audio_dir)
+                                    if os.path.isfile(os.path.join(alt_audio_dir, name))
+                                    and not name.endswith(".part")
+                                    and not name.endswith(".ytdl")
+                                ]
+                                if alt_audio_files:
+                                    alt_audio_path = self.temp_manager.ensure_confined_path(
+                                        max(alt_audio_files, key=lambda p: os.path.getsize(p))
                                     )
-                                    break
-                        except Exception as prog_exc:
+                                    merged_alt_path = self.temp_manager.ensure_confined_path(
+                                        os.path.join(job_dir, "merged_alt_audio.mp4")
+                                    )
+                                    _merge_video_and_audio_ffmpeg(confined_path, alt_audio_path, merged_alt_path)
+                                    confined_path = merged_alt_path
+                                    probe = probe_media_streams(confined_path)
+                        except Exception as alt_exc:
                             logger.warning(
-                                "Instagram progressive fallback format=%s failed [job=%s]: %s",
-                                prog_fid,
+                                "Instagram webpage audio recovery failed [job=%s]: %s",
                                 job.job_id[:8],
-                                prog_exc,
+                                alt_exc,
                             )
 
-                if not probe["has_audio"]:
-                    if job.platform == "instagram":
-                        raise DownloadServiceError(
-                            "NO_AUDIO_STREAM",
-                            "Instagram did not provide an accessible audio stream for this Reel, or the video has no audio track.",
-                            http_status=422,
-                        )
-                    if "+" in effective_format:
-                        raise DownloadServiceError(
-                            "NO_AUDIO_STREAM",
-                            "The downloaded video did not contain an accessible audio stream.",
-                            http_status=422,
-                        )
+                    # 2b. Check progressive MP4 candidates (including ones with misreported acodec="none")
+                    if not probe["has_audio"] and isinstance(raw_formats, list):
+                        progressive_candidates = [
+                            str(fmt.get("format_id"))
+                            for fmt in raw_formats
+                            if isinstance(fmt, dict)
+                            and fmt.get("format_id")
+                            and not str(fmt.get("format_id")).lower().startswith("dash")
+                            and str(fmt.get("ext") or "").lower() in ("mp4", "mov")
+                            and not _is_audio_only_format(fmt)
+                            and str(fmt.get("format_id")) != job.format_id
+                        ]
+                        for prog_fid in progressive_candidates[:2]:
+                            logger.info(
+                                "Trying combined Instagram progressive fallback format=%s [job=%s]",
+                                prog_fid,
+                                job.job_id[:8],
+                            )
+                            fallback_dir = self.temp_manager.ensure_confined_path(
+                                os.path.join(job_dir, f"prog_fallback_{re.sub(r'[^a-zA-Z0-9_-]', '_', prog_fid)}")
+                            )
+                            os.makedirs(fallback_dir, mode=0o700, exist_ok=True)
+                            prog_opts = self._base_ydl_opts(ydl_logger)
+                            prog_opts.update(
+                                {
+                                    "format": prog_fid,
+                                    "outtmpl": os.path.join(fallback_dir, "media.%(ext)s"),
+                                    "restrictfilenames": True,
+                                }
+                            )
+                            try:
+                                with yt_dlp.YoutubeDL(prog_opts) as prog_ydl:
+                                    prog_ydl.extract_info(job.url, download=True)
+                                prog_files = [
+                                    os.path.join(fallback_dir, name)
+                                    for name in os.listdir(fallback_dir)
+                                    if os.path.isfile(os.path.join(fallback_dir, name))
+                                    and not name.endswith(".part")
+                                    and not name.endswith(".ytdl")
+                                ]
+                                if prog_files:
+                                    prog_path = self.temp_manager.ensure_confined_path(
+                                        max(prog_files, key=lambda p: os.path.getsize(p))
+                                    )
+                                    prog_probe = probe_media_streams(prog_path)
+                                    if prog_probe["available"] and prog_probe["has_audio"]:
+                                        # Mux progressive AAC audio onto the HD video when possible; otherwise use progressive MP4 directly
+                                        if has_ffmpeg() and probe["has_video"]:
+                                            try:
+                                                muxed_path = self.temp_manager.ensure_confined_path(
+                                                    os.path.join(job_dir, "merged_prog_audio.mp4")
+                                                )
+                                                _merge_video_and_audio_ffmpeg(confined_path, prog_path, muxed_path)
+                                                muxed_probe = probe_media_streams(muxed_path)
+                                                if muxed_probe["available"] and muxed_probe["has_video"] and muxed_probe["has_audio"]:
+                                                    confined_path = muxed_path
+                                                    probe = muxed_probe
+                                                    logger.info(
+                                                        "Muxed progressive audio onto HD Instagram video [job=%s] v=%s a=%s",
+                                                        job.job_id[:8],
+                                                        probe["video_codecs"],
+                                                        probe["audio_codecs"],
+                                                    )
+                                                    break
+                                            except Exception as mux_exc:
+                                                logger.warning("HD+progressive audio mux failed, using progressive MP4 directly: %s", mux_exc)
+                                        if prog_probe["has_video"]:
+                                            confined_path = prog_path
+                                            probe = prog_probe
+                                            logger.info(
+                                                "Instagram combined fallback succeeded [job=%s] format=%s v=%s a=%s",
+                                                job.job_id[:8],
+                                                prog_fid,
+                                                probe["video_codecs"],
+                                                probe["audio_codecs"],
+                                            )
+                                            break
+                            except Exception as prog_exc:
+                                logger.warning(
+                                    "Instagram progressive fallback format=%s failed [job=%s]: %s",
+                                    prog_fid,
+                                    job.job_id[:8],
+                                    prog_exc,
+                                )
+
+                # Only fail if the user explicitly requested a merged video+audio ("+") stream that lost audio.
+                # Genuinely silent Reels (confirmed after DASH, webpage fallback, and progressive checks) deliver cleanly as video-only MP4.
+                if not probe["has_audio"] and "+" in effective_format:
+                    raise DownloadServiceError(
+                        "NO_AUDIO_STREAM",
+                        "The downloaded video did not contain an accessible audio stream.",
+                        http_status=422,
+                    )
 
             if probe["available"] and probe["has_video"] and probe["has_audio"]:
                 compatible_path = _ensure_mp4_compatible_audio(confined_path, probe, job_dir)

@@ -2,7 +2,12 @@ import { useEffect, useState } from 'react';
 import { Download, Languages, Menu, X } from 'lucide-react';
 import type { Language } from '../types/video';
 import type { TranslationStrings } from '../i18n/translations';
-import { SEO_PAGES, type PageRoutePath } from '../seo/pages';
+import {
+  CORE_TOOL_PAGES,
+  INFO_PAGES,
+  isInfoRoutePath,
+  type PageRoutePath,
+} from '../seo/pages';
 import { BrandMark } from './PlatformIcons';
 
 interface HeaderProps {
@@ -44,8 +49,9 @@ export function Header({
   }, [menuOpen]);
 
   const isHome = currentPath === '/';
+  const isInfoPage = isInfoRoutePath(currentPath);
   const sectionHref = (hash: string, existsOnSubpage = false) =>
-    isHome || existsOnSubpage ? hash : `/${hash}`;
+    isHome || (!isInfoPage && existsOnSubpage) ? hash : `/${hash}`;
 
   const navItems = [
     { href: sectionHref('#downloader', true), hash: '#downloader', onSubpage: true, label: t.nav.downloader },
@@ -104,7 +110,7 @@ export function Header({
                 key={item.hash}
                 href={item.href}
                 onClick={(e) => {
-                  if (!isHome && !item.onSubpage) {
+                  if (!isHome && (isInfoPage || !item.onSubpage)) {
                     handleRouteLink(e, '/', item.hash);
                   }
                 }}
@@ -189,7 +195,7 @@ export function Header({
                   <a
                     href={item.href}
                     onClick={(e) => {
-                      if (!isHome && !item.onSubpage) {
+                      if (!isHome && (isInfoPage || !item.onSubpage)) {
                         handleRouteLink(e, '/', item.hash);
                       } else {
                         setMenuOpen(false);
@@ -208,7 +214,7 @@ export function Header({
                 {t.nav.platforms}
               </p>
               <ul className="space-y-1">
-                {SEO_PAGES.map((page) => {
+                {CORE_TOOL_PAGES.map((page) => {
                   const isActive = currentPath === page.path;
                   return (
                     <li key={page.path}>
@@ -223,6 +229,33 @@ export function Header({
                         }`}
                       >
                         {page.breadcrumbLabel}
+                      </a>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+
+            <div className="border-t border-slate-100 pt-4">
+              <p className="px-3.5 pb-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                {lang === 'en' ? 'Information & Policies' : 'जानकारी और नीतियाँ'}
+              </p>
+              <ul className="space-y-1">
+                {INFO_PAGES.map((page) => {
+                  const isActive = currentPath === page.path;
+                  return (
+                    <li key={page.path}>
+                      <a
+                        href={page.path}
+                        onClick={(e) => handleRouteLink(e, page.path)}
+                        aria-current={isActive ? 'page' : undefined}
+                        className={`flex min-h-[40px] items-center rounded-xl px-3.5 text-sm font-semibold transition-colors ${
+                          isActive
+                            ? 'bg-purple-50 text-[#7C3AED]'
+                            : 'text-slate-700 hover:bg-purple-50 hover:text-[#7C3AED]'
+                        }`}
+                      >
+                        {page.shortNavLabel}
                       </a>
                     </li>
                   );

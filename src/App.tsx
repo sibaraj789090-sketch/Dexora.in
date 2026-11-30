@@ -1,10 +1,14 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { Download, X } from 'lucide-react';
+import { AdSlot } from './components/AdSlot';
+import { CookieConsentBanner } from './components/CookieConsentBanner';
+import { EducationalGuideSection } from './components/EducationalGuideSection';
 import { FaqSection } from './components/FaqSection';
 import { FeaturesSection } from './components/FeaturesSection';
 import { Footer } from './components/Footer';
 import { Header } from './components/Header';
 import { HowItWorksSection } from './components/HowItWorksSection';
+import { InfoPageView } from './components/InfoPageView';
 import { LegalAndContactSection } from './components/LegalAndContactSection';
 import { LoadingSkeleton } from './components/LoadingSkeleton';
 import {
@@ -28,6 +32,7 @@ import { resolveLocalizedError, TRANSLATIONS } from './i18n/translations';
 import {
   buildPageJsonLd,
   getSeoPageByPath,
+  isInfoRoutePath,
   normalizeRoutePath,
   PLATFORM_LANDING_CONTENT,
   PLATFORM_TO_PATH,
@@ -73,6 +78,7 @@ export default function App() {
   const [isInstalled, setIsInstalled] = useState(false);
   const [promoDismissed, setPromoDismissed] = useState(false);
   const [showMobilePromo, setShowMobilePromo] = useState(false);
+  const [cookieSettingsOpen, setCookieSettingsOpen] = useState(false);
 
   const analyzeAbortRef = useRef<AbortController | null>(null);
   const pollTimerRef = useRef<number | null>(null);
@@ -325,6 +331,7 @@ export default function App() {
       const info = await analyzeVideoUrl(url.trim(), controller.signal);
       setVideoInfo(info);
       const preferred =
+        info.formats.find((f) => f.kind === 'video' && f.has_audio && !f.exceeds_limit) ||
         info.formats.find((f) => f.kind === 'video' && !f.exceeds_limit) ||
         info.formats.find((f) => !f.exceeds_limit) ||
         info.formats[0];
@@ -419,8 +426,10 @@ export default function App() {
 
   const activeSeoPage = getSeoPageByPath(currentPath);
   const activePlatform = activeSeoPage.platform;
+  const isInfoPage = isInfoRoutePath(currentPath);
   const activePlatformContent = activePlatform ? PLATFORM_LANDING_CONTENT[activePlatform][lang] : null;
-  const showPromoBar = showMobilePromo && !promoDismissed && !isInstalled && !videoInfo;
+  const showPromoBar =
+    showMobilePromo && !promoDismissed && !isInstalled && !videoInfo && !isInfoPage && !cookieSettingsOpen;
 
   const handlePlatformChipNav = (
     event: React.MouseEvent<HTMLAnchorElement>,
@@ -452,6 +461,15 @@ export default function App() {
       />
 
       <main id="main-content">
+      {isInfoPage ? (
+        <InfoPageView
+          path={currentPath}
+          lang={lang}
+          onNavigate={(path) => navigateTo(path)}
+          onOpenCookieSettings={() => setCookieSettingsOpen(true)}
+        />
+      ) : (
+      <>
       {/* Hero Section with Soft Purple/Pink Top Gradient */}
       <section
         id="downloader"
@@ -609,12 +627,17 @@ export default function App() {
           <>
             <HowItWorksSection t={t} />
             <FeaturesSection t={t} />
+            {/* Dormant Ad Placement (strictly between editorial sections; renders nothing before AdSense approval) */}
+            <AdSlot placement="editorial-mid" />
             <SupportedPlatformsSection t={t} onNavigate={(path) => navigateTo(path)} />
+            <EducationalGuideSection lang={lang} onNavigate={(path) => navigateTo(path)} />
             <FaqSection t={t} />
-            <LegalAndContactSection t={t} />
+            <LegalAndContactSection t={t} lang={lang} onNavigate={(path) => navigateTo(path)} />
           </>
         )}
       </div>
+      </>
+      )}
       </main>
 
       <Footer
@@ -623,6 +646,15 @@ export default function App() {
         currentPath={currentPath}
         onNavigate={navigateTo}
         onToggleLanguage={handleToggleLanguage}
+        onOpenCookieSettings={() => setCookieSettingsOpen(true)}
+      />
+
+      <CookieConsentBanner
+        lang={lang}
+        settingsOpen={cookieSettingsOpen}
+        onOpenSettings={() => setCookieSettingsOpen(true)}
+        onCloseSettings={() => setCookieSettingsOpen(false)}
+        onNavigate={(path) => navigateTo(path)}
       />
 
       {/* Compact Non-Blocking Mobile Install Bar (Appears only after scrolling past hero) */}

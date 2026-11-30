@@ -1,7 +1,11 @@
 import { Languages } from 'lucide-react';
 import type { Language } from '../types/video';
 import type { TranslationStrings } from '../i18n/translations';
-import { SEO_PAGES, type PageRoutePath } from '../seo/pages';
+import {
+  CORE_TOOL_PAGES,
+  INFO_PAGES,
+  type PageRoutePath,
+} from '../seo/pages';
 import { BrandMark } from './PlatformIcons';
 
 interface FooterProps {
@@ -10,6 +14,7 @@ interface FooterProps {
   currentPath?: PageRoutePath;
   onNavigate?: (path: PageRoutePath, hash?: string) => void;
   onToggleLanguage: () => void;
+  onOpenCookieSettings?: () => void;
 }
 
 export function Footer({
@@ -18,9 +23,8 @@ export function Footer({
   currentPath = '/',
   onNavigate,
   onToggleLanguage,
+  onOpenCookieSettings,
 }: FooterProps) {
-  const isHome = currentPath === '/';
-
   const handleRouteLink = (
     event: React.MouseEvent<HTMLAnchorElement>,
     path: PageRoutePath,
@@ -54,71 +58,49 @@ export function Footer({
               <span className="font-display">{t.brand}</span>
             </a>
             <p className="max-w-md text-sm text-slate-600">{t.footer.tagline}</p>
+            <p className="max-w-md text-xs text-slate-500">
+              {lang === 'en'
+                ? 'Independent browser utility. Not affiliated with YouTube, Google, Instagram, Facebook, or Meta.'
+                : 'स्वतंत्र वेब टूल। YouTube, Google, Instagram, Facebook या Meta से संबद्ध नहीं।'}
+            </p>
           </div>
 
-          <div className="space-y-3 md:text-right">
-            <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm font-medium text-slate-600 md:justify-end">
-              <a
-                href={isHome ? '#how-it-works' : '/#how-it-works'}
-                onClick={(e) => {
-                  if (!isHome) handleRouteLink(e, '/', '#how-it-works');
-                }}
-                className="transition-colors hover:text-[#7C3AED]"
-              >
-                {t.nav.howItWorks}
-              </a>
-              <a
-                href={isHome ? '#features' : '/#features'}
-                onClick={(e) => {
-                  if (!isHome) handleRouteLink(e, '/', '#features');
-                }}
-                className="transition-colors hover:text-[#7C3AED]"
-              >
-                {t.nav.features}
-              </a>
-              <a
-                href={isHome ? '#platforms' : '/#platforms'}
-                onClick={(e) => {
-                  if (!isHome) handleRouteLink(e, '/', '#platforms');
-                }}
-                className="transition-colors hover:text-[#7C3AED]"
-              >
-                {t.nav.platforms}
-              </a>
-              <a
-                href={isHome ? '#faq' : '/#faq'}
-                onClick={(e) => {
-                  if (!isHome) handleRouteLink(e, '/', '#faq');
-                }}
-                className="transition-colors hover:text-[#7C3AED]"
-              >
-                {t.nav.faq}
-              </a>
-              <a
-                href={isHome ? '#legal' : '/#legal'}
-                onClick={(e) => {
-                  if (!isHome) handleRouteLink(e, '/', '#legal');
-                }}
-                className="transition-colors hover:text-[#7C3AED]"
-              >
-                {t.nav.legal}
-              </a>
-              <a
-                href={isHome ? '#contact' : '/#contact'}
-                onClick={(e) => {
-                  if (!isHome) handleRouteLink(e, '/', '#contact');
-                }}
-                className="transition-colors hover:text-[#7C3AED]"
-              >
-                {t.nav.contact}
-              </a>
-            </div>
+          <div className="space-y-3.5 md:text-right">
+            {/* Required Policy & Information Pages */}
+            <nav
+              aria-label="Company and legal policies"
+              className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm font-medium text-slate-600 md:justify-end"
+            >
+              {INFO_PAGES.map((page) => (
+                <a
+                  key={page.path}
+                  href={page.path}
+                  onClick={(e) => handleRouteLink(e, page.path)}
+                  aria-current={currentPath === page.path ? 'page' : undefined}
+                  className={`transition-colors hover:text-[#7C3AED] ${
+                    currentPath === page.path ? 'font-semibold text-[#7C3AED]' : ''
+                  }`}
+                >
+                  {page.shortNavLabel}
+                </a>
+              ))}
+              {onOpenCookieSettings && (
+                <button
+                  type="button"
+                  onClick={onOpenCookieSettings}
+                  className="transition-colors hover:text-[#7C3AED] cursor-pointer"
+                >
+                  {lang === 'en' ? 'Cookie Settings' : 'कुकी सेटिंग्स'}
+                </button>
+              )}
+            </nav>
 
+            {/* Platform Downloader Pages */}
             <nav
               aria-label="Platform downloaders"
               className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs font-semibold text-slate-500 md:justify-end"
             >
-              {SEO_PAGES.map((page) => (
+              {CORE_TOOL_PAGES.map((page) => (
                 <a
                   key={page.path}
                   href={page.path}
@@ -156,3 +138,4 @@ export function Footer({
     </footer>
   );
 }
+

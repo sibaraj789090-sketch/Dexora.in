@@ -381,7 +381,9 @@ export function VideoResultCard({
                               ? t.result.exceedsLimit
                               : fmt.kind === 'audio'
                                 ? t.result.audioTab
-                                : t.result.videoTab}
+                                : fmt.has_audio
+                                  ? t.result.videoTab
+                                  : t.result.videoOnlyLabel}
                           </span>
                         </div>
                       </div>
