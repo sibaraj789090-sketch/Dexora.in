@@ -197,7 +197,7 @@ async function createServer() {
   app.get('/sitemap.xml', (_req, res) => {
     const sitemapPath = path.join(staticSeoRoot, 'sitemap.xml');
     res.setHeader('Content-Type', 'application/xml; charset=utf-8');
-    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
     if (IS_PROD && fs.existsSync(sitemapPath)) {
       res.sendFile(sitemapPath);
       return;

@@ -35,6 +35,16 @@ export default defineConfig(() => {
       {
         name: 'generate-seo-pages-and-sitemap',
         apply: 'build',
+        buildStart(): void {
+          const publicDir = path.resolve(__dirname, 'public');
+          if (fs.existsSync(publicDir)) {
+            fs.writeFileSync(
+              path.join(publicDir, 'sitemap.xml'),
+              buildSitemapXml(),
+              'utf-8'
+            );
+          }
+        },
         closeBundle(error?: Error): void {
           if (error) {
             return;
