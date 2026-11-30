@@ -203,7 +203,11 @@ export function VideoResultCard({
             {video.thumbnail && !imgFailed ? (
               <img
                 src={video.thumbnail}
-                alt={video.title}
+                alt={`${video.title} — ${platformName} video thumbnail`}
+                width={640}
+                height={360}
+                loading="lazy"
+                decoding="async"
                 referrerPolicy="no-referrer"
                 onError={() => setImgFailed(true)}
                 className="h-full w-full object-cover"

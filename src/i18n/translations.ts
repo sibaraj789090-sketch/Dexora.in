@@ -1,4 +1,5 @@
 import type { Language, SupportedPlatform } from '../types/video';
+import { HOME_FAQS } from '../seo/pages';
 
 export interface TranslationStrings {
   brand: string;
@@ -130,6 +131,7 @@ export interface TranslationStrings {
     invalidEmail: string;
     missingFields: string;
     directEmailNote: string;
+    emailPendingNotice: string;
   };
   installModal: {
     title: string;
@@ -156,7 +158,7 @@ export interface TranslationStrings {
 
 export const TRANSLATIONS: Record<Language, TranslationStrings> = {
   en: {
-    brand: 'Video Downloader',
+    brand: 'Daxora',
     installApp: 'Install App',
     nav: {
       downloader: 'Downloader',
@@ -311,33 +313,7 @@ export const TRANSLATIONS: Record<Language, TranslationStrings> = {
     faq: {
       sectionTitle: 'Frequently Asked Questions',
       sectionSubtitle: 'Clear answers about supported links, quality choices, and privacy.',
-      items: [
-        {
-          question: 'Which platforms are supported right now?',
-          answer:
-            'You can analyze and download public links from YouTube (standard videos and Shorts), Instagram Reels, and Facebook videos (including fb.watch links) where platform access permits.',
-        },
-        {
-          question: 'Why did a private or login-required video fail to download?',
-          answer:
-            'To respect platform security and user privacy, this tool only works with publicly accessible videos you own or are authorized to save. It never bypasses logins, private posts, DRM, or paywalls.',
-        },
-        {
-          question: 'How do I pick HD video or audio-only formats?',
-          answer:
-            'After pasting your link and tapping Download, the app inspects the source and displays Video + Audio and Audio Only tabs with every available quality option and estimated file size.',
-        },
-        {
-          question: 'Are my downloaded videos stored on the server?',
-          answer:
-            'No. Videos are processed in isolated temporary folders only for the duration of your transfer and are cleaned up automatically shortly after download or expiration.',
-        },
-        {
-          question: 'Is there a file size limit?',
-          answer:
-            'Yes, downloads are capped at the server maximum (default 250 MB) to keep processing fast and reliable. If a resolution exceeds the limit, simply pick a smaller quality option.',
-        },
-      ],
+      items: HOME_FAQS.en,
     },
     legal: {
       sectionTitle: 'Privacy, Terms & Copyright',
@@ -383,10 +359,12 @@ export const TRANSLATIONS: Record<Language, TranslationStrings> = {
       messagePlaceholder: 'Share feedback, report a broken link format, or ask a question...',
       submit: 'Send Message',
       successMessage:
-        'Thank you—your message has been validated and prepared. You can also reach us directly via email below.',
+        'Thank you—your message has been validated and prepared.',
       invalidEmail: 'Please enter a valid email address.',
       missingFields: 'Please fill in your name, email, and message.',
       directEmailNote: 'Direct inquiries',
+      emailPendingNotice:
+        'Direct support email will be published here once configured. Use the form above for inquiries.',
     },
     installModal: {
       title: 'Install Video Downloader',
@@ -405,8 +383,8 @@ export const TRANSLATIONS: Record<Language, TranslationStrings> = {
       dismiss: 'Dismiss install banner',
     },
     footer: {
-      tagline: 'Fast, clean social media video saving for authorized public content.',
-      copyrightLine: 'Video Downloader · No files stored permanently · Respect copyright & platform rules.',
+      tagline: 'Fast, clean social media video saving for authorized public content on Daxora.',
+      copyrightLine: 'Daxora · No files stored permanently · Respect copyright & platform rules.',
     },
     errors: {
       EMPTY_URL: 'Please paste a video link first.',
@@ -462,7 +440,7 @@ export const TRANSLATIONS: Record<Language, TranslationStrings> = {
     },
   },
   hi: {
-    brand: 'Video Downloader',
+    brand: 'Daxora',
     installApp: 'ऐप इंस्टॉल करें',
     nav: {
       downloader: 'डाउनलोडर',
@@ -606,33 +584,7 @@ export const TRANSLATIONS: Record<Language, TranslationStrings> = {
     faq: {
       sectionTitle: 'अक्सर पूछे जाने वाले सवाल',
       sectionSubtitle: 'समर्थित लिंक, क्वालिटी और गोपनीयता से जुड़े स्पष्ट उत्तर।',
-      items: [
-        {
-          question: 'कौन-कौन से प्लेटफ़ॉर्म समर्थित हैं?',
-          answer:
-            'आप YouTube (वीडियो और Shorts), Instagram Reels और Facebook वीडियो के पब्लिक लिंक जाँच और डाउनलोड कर सकते हैं।',
-        },
-        {
-          question: 'प्राइवेट या लॉगिन वाले वीडियो डाउनलोड क्यों नहीं होते?',
-          answer:
-            'हम प्लेटफ़ॉर्म सुरक्षा और गोपनीयता का सम्मान करते हैं। यह टूल केवल पब्लिक व अधिकृत वीडियो के लिए है और लॉगिन, DRM या पेवॉल को बायपास नहीं करता।',
-        },
-        {
-          question: 'HD या केवल ऑडियो कैसे चुनें?',
-          answer:
-            'लिंक पेस्ट करके डाउनलोड दबाने के बाद वीडियो + ऑडियो और केवल ऑडियो टैब में सभी उपलब्ध क्वालिटी दिखाई देती हैं।',
-        },
-        {
-          question: 'क्या वीडियो सर्वर पर सेव रहते हैं?',
-          answer:
-            'नहीं। अस्थायी फ़ाइलें केवल ट्रांसफ़र के दौरान बनती हैं और उसके बाद अपने आप हटा दी जाती हैं।',
-        },
-        {
-          question: 'क्या फ़ाइल साइज की कोई सीमा है?',
-          answer:
-            'हाँ, तेज़ सेवा के लिए सर्वर पर अधिकतम साइज सीमा (250 MB) लागू है। बड़ी फ़ाइल होने पर कम रेज़ोल्यूशन चुनें।',
-        },
-      ],
+      items: HOME_FAQS.hi,
     },
     legal: {
       sectionTitle: 'गोपनीयता, नियम और कॉपीराइट',
@@ -676,10 +628,12 @@ export const TRANSLATIONS: Record<Language, TranslationStrings> = {
       messageLabel: 'संदेश',
       messagePlaceholder: 'अपना प्रश्न या सुझाव यहाँ लिखें...',
       submit: 'संदेश भेजें',
-      successMessage: 'धन्यवाद — आपका संदेश तैयार है। आप नीचे दिए गए ईमेल से भी संपर्क कर सकते हैं।',
+      successMessage: 'धन्यवाद — आपका संदेश तैयार है।',
       invalidEmail: 'कृपया सही ईमेल पता दर्ज करें।',
       missingFields: 'कृपया नाम, ईमेल और संदेश सभी भरें।',
       directEmailNote: 'सीधा संपर्क',
+      emailPendingNotice:
+        'सीधा सहायता ईमेल कॉन्फ़िगर होने पर यहाँ दिखाया जाएगा। पूछताछ के लिए ऊपर दिए गए फ़ॉर्म का उपयोग करें।',
     },
     installModal: {
       title: 'Video Downloader इंस्टॉल करें',
@@ -698,8 +652,8 @@ export const TRANSLATIONS: Record<Language, TranslationStrings> = {
       dismiss: 'बैनर बंद करें',
     },
     footer: {
-      tagline: 'अधिकृत पब्लिक सोशल मीडिया वीडियो सेव करने का सरल और स्वच्छ तरीका।',
-      copyrightLine: 'Video Downloader · कोई फ़ाइल स्थायी रूप से सेव नहीं होती · कॉपीराइट का सम्मान करें।',
+      tagline: 'Daxora पर अधिकृत पब्लिक सोशल मीडिया वीडियो सेव करने का सरल और स्वच्छ तरीका।',
+      copyrightLine: 'Daxora · कोई फ़ाइल स्थायी रूप से सेव नहीं होती · कॉपीराइट का सम्मान करें।',
     },
     errors: {
       EMPTY_URL: 'कृपया पहले कोई वीडियो लिंक पेस्ट करें।',

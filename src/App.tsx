@@ -1,11 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { Download, X } from 'lucide-react';
 import { FaqSection } from './components/FaqSection';
 import { FeaturesSection } from './components/FeaturesSection';
 import { Footer } from './components/Footer';
 import { Header } from './components/Header';
 import { HowItWorksSection } from './components/HowItWorksSection';
-import { InstallAppModal } from './components/InstallAppModal';
 import { LegalAndContactSection } from './components/LegalAndContactSection';
 import { LoadingSkeleton } from './components/LoadingSkeleton';
 import {
@@ -18,7 +17,13 @@ import {
 import { PlatformLandingContent } from './components/PlatformLandingContent';
 import { SupportedPlatformsSection } from './components/SupportedPlatformsSection';
 import { UrlInputCard } from './components/UrlInputCard';
-import { VideoResultCard } from './components/VideoResultCard';
+
+const InstallAppModal = lazy(() =>
+  import('./components/InstallAppModal').then((m) => ({ default: m.InstallAppModal }))
+);
+const VideoResultCard = lazy(() =>
+  import('./components/VideoResultCard').then((m) => ({ default: m.VideoResultCard }))
+);
 import { resolveLocalizedError, TRANSLATIONS } from './i18n/translations';
 import {
   buildPageJsonLd,
@@ -166,8 +171,10 @@ export default function App() {
     upsertMeta('property', 'og:title', seoPage.title);
     upsertMeta('property', 'og:description', seoPage.description);
     upsertMeta('property', 'og:url', seoPage.canonicalUrl);
+    upsertMeta('property', 'og:image:alt', seoPage.ogImageAlt);
     upsertMeta('name', 'twitter:title', seoPage.title);
     upsertMeta('name', 'twitter:description', seoPage.description);
+    upsertMeta('name', 'twitter:image:alt', seoPage.ogImageAlt);
 
     let canonical = document.head.querySelector('link[rel="canonical"]') as HTMLLinkElement | null;
     if (!canonical) {
@@ -186,6 +193,10 @@ export default function App() {
     }
     ldScript.textContent = JSON.stringify(buildPageJsonLd(seoPage));
   }, [currentPath]);
+
+  useEffect(() => {
+    document.documentElement.lang = lang;
+  }, [lang]);
 
   const navigateTo = useCallback((targetPath: PageRoutePath, hash?: string) => {
     const normalized = normalizeRoutePath(targetPath);
@@ -424,6 +435,13 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-[#F8F9FC] text-slate-900 overflow-x-clip">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-xl focus:bg-[#7C3AED] focus:px-4 focus:py-2.5 focus:text-sm focus:font-semibold focus:text-white focus:shadow-lg"
+      >
+        Skip to main content
+      </a>
+
       <Header
         t={t}
         lang={lang}
@@ -433,6 +451,7 @@ export default function App() {
         onInstallClick={() => void handleInstallClick()}
       />
 
+      <main id="main-content">
       {/* Hero Section with Soft Purple/Pink Top Gradient */}
       <section
         id="downloader"
@@ -459,7 +478,10 @@ export default function App() {
                     Home
                   </a>
                   <span aria-hidden="true">/</span>
-                  <span className="inline-flex items-center gap-1.5 text-slate-800">
+                  <span
+                    aria-current="page"
+                    className="inline-flex items-center gap-1.5 text-slate-800"
+                  >
                     <PlatformIcon platform={activePlatform} className="h-3.5 w-3.5 shrink-0" />
                     <span>{activePlatformContent.eyebrow}</span>
                   </span>
@@ -546,31 +568,33 @@ export default function App() {
             {isAnalyzing && <LoadingSkeleton t={t} />}
 
             {!isAnalyzing && videoInfo && (
-              <VideoResultCard
-                t={t}
-                video={videoInfo}
-                selectedFormatId={selectedFormatId}
-                downloadJob={downloadJob}
-                downloadError={downloadError}
-                onSelectFormat={(fid) => {
-                  setSelectedFormatId(fid);
-                  if (downloadJob && downloadJob.status === 'ready') {
-                    setDownloadJob(null);
-                  }
-                  setDownloadError(null);
-                }}
-                onStartDownload={handleStartDownload}
-                onCancelDownload={handleCancelDownload}
-                onTriggerFileSave={triggerBrowserFileDownload}
-                onReset={handleClear}
-              />
+              <Suspense fallback={<LoadingSkeleton t={t} />}>
+                <VideoResultCard
+                  t={t}
+                  video={videoInfo}
+                  selectedFormatId={selectedFormatId}
+                  downloadJob={downloadJob}
+                  downloadError={downloadError}
+                  onSelectFormat={(fid) => {
+                    setSelectedFormatId(fid);
+                    if (downloadJob && downloadJob.status === 'ready') {
+                      setDownloadJob(null);
+                    }
+                    setDownloadError(null);
+                  }}
+                  onStartDownload={handleStartDownload}
+                  onCancelDownload={handleCancelDownload}
+                  onTriggerFileSave={triggerBrowserFileDownload}
+                  onReset={handleClear}
+                />
+              </Suspense>
             )}
           </div>
         </div>
       </section>
 
       {/* Main Content Sections */}
-      <main
+      <div
         className={`mx-auto max-w-6xl space-y-20 px-4 pt-6 sm:px-6 ${
           showPromoBar ? 'pb-28 md:pb-20' : 'pb-20'
         }`}
@@ -590,6 +614,7 @@ export default function App() {
             <LegalAndContactSection t={t} />
           </>
         )}
+      </div>
       </main>
 
       <Footer
@@ -635,14 +660,18 @@ export default function App() {
         </div>
       )}
 
-      <InstallAppModal
-        t={t}
-        isOpen={installModalOpen}
-        canPromptInstall={Boolean(deferredInstallPrompt)}
-        isInstalled={isInstalled}
-        onTriggerNativeInstall={() => void handleTriggerNativeInstall()}
-        onClose={() => setInstallModalOpen(false)}
-      />
+      {installModalOpen && (
+        <Suspense fallback={null}>
+          <InstallAppModal
+            t={t}
+            isOpen={installModalOpen}
+            canPromptInstall={Boolean(deferredInstallPrompt)}
+            isInstalled={isInstalled}
+            onTriggerNativeInstall={() => void handleTriggerNativeInstall()}
+            onClose={() => setInstallModalOpen(false)}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

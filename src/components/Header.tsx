@@ -86,6 +86,7 @@ export function Header({
           {/* Left: Custom Logo + Brand Name */}
           <a
             href="/"
+            aria-label={`${t.brand} home`}
             onClick={(e) => handleRouteLink(e, '/')}
             className="flex shrink-0 items-center gap-2.5 whitespace-nowrap rounded-xl text-base sm:text-lg font-extrabold tracking-tight text-slate-900 transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED]"
           >
@@ -142,6 +143,7 @@ export function Header({
       {/* Slide-in Navigation Drawer */}
       <div
         aria-hidden={!menuOpen}
+        inert={!menuOpen}
         className={`fixed inset-0 z-50 transition-opacity duration-200 ${
           menuOpen ? 'pointer-events-auto opacity-100' : 'pointer-events-none opacity-0'
         }`}

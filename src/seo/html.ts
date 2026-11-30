@@ -1,4 +1,6 @@
 import {
+  HOME_FAQS,
+  OG_IMAGE_URL,
   PLATFORM_LANDING_CONTENT,
   SEO_PAGES,
   SITE_NAME,
@@ -51,8 +53,12 @@ function upsertCanonical(html: string, canonicalUrl: string): string {
   return replaceOrInsertHeadTag(html, pattern, tag);
 }
 
-function upsertJsonLd(html: string, page: SeoPageConfig): string {
-  const json = JSON.stringify(buildPageJsonLd(page)).replace(/<\//g, '<\\/');
+function upsertJsonLd(
+  html: string,
+  page: SeoPageConfig,
+  contactEmail?: string
+): string {
+  const json = JSON.stringify(buildPageJsonLd(page, contactEmail)).replace(/<\//g, '<\\/');
   const tag = `<script id="daxora-jsonld" type="application/ld+json">${json}</script>`;
   const pattern =
     /<script\b[^>]*\bid=["']daxora-jsonld["'][^>]*>[\s\S]*?<\/script>/i;
@@ -66,12 +72,23 @@ function buildNoscriptFallback(page: SeoPageConfig): string {
   ).join('');
 
   if (!page.platform) {
-    return `<noscript id="daxora-seo-fallback"><main style="max-width:860px;margin:24px auto;padding:0 16px;font-family:system-ui,sans-serif;line-height:1.6"><h1>${escapeHtml(page.h1)}</h1><p>${escapeHtml(page.description)}</p><p>Enable JavaScript to analyze publicly accessible YouTube, Instagram Reels, and Facebook video links in your browser.</p><nav aria-label="Daxora pages"><ul>${navLinks}</ul></nav></main></noscript>`;
+    const homeFaqsHtml = HOME_FAQS.en.map(
+      (faq) =>
+        `<dt><strong>${escapeHtml(faq.question)}</strong></dt><dd>${escapeHtml(faq.answer)}</dd>`
+    ).join('');
+
+    return `<noscript id="daxora-seo-fallback"><main style="max-width:860px;margin:24px auto;padding:0 16px;font-family:system-ui,sans-serif;line-height:1.6"><h1>${escapeHtml(page.h1)}</h1><p>${escapeHtml(page.description)}</p><h2>Supported Platforms</h2><nav aria-label="Daxora platform downloaders"><ul>${navLinks}</ul></nav><h2>Frequently Asked Questions</h2><dl>${homeFaqsHtml}</dl></main></noscript>`;
   }
 
   const content = PLATFORM_LANDING_CONTENT[page.platform].en;
   const overviewHtml = content.overviewParagraphs
     .map((paragraph) => `<p>${escapeHtml(paragraph)}</p>`)
+    .join('');
+  const formatGuideHtml = content.formatGuideItems
+    .map(
+      (item) =>
+        `<li><strong>${escapeHtml(item.label)}:</strong> ${escapeHtml(item.detail)}</li>`
+    )
     .join('');
   const stepsHtml = content.steps
     .map(
@@ -86,10 +103,14 @@ function buildNoscriptFallback(page: SeoPageConfig): string {
     )
     .join('');
 
-  return `<noscript id="daxora-seo-fallback"><main style="max-width:860px;margin:24px auto;padding:0 16px;font-family:system-ui,sans-serif;line-height:1.6"><h1>${escapeHtml(content.h1)}</h1><p>${escapeHtml(content.subtitle)}</p>${overviewHtml}<h2>${escapeHtml(content.stepsHeading)}</h2><ol>${stepsHtml}</ol><h2>${escapeHtml(content.faqHeading)}</h2><dl>${faqsHtml}</dl><nav aria-label="Related Daxora pages"><ul>${navLinks}</ul></nav></main></noscript>`;
+  return `<noscript id="daxora-seo-fallback"><main style="max-width:860px;margin:24px auto;padding:0 16px;font-family:system-ui,sans-serif;line-height:1.6"><h1>${escapeHtml(content.h1)}</h1><p>${escapeHtml(content.subtitle)}</p><h2>${escapeHtml(content.overviewHeading)}</h2>${overviewHtml}<h2>${escapeHtml(content.formatGuideHeading)}</h2><ul>${formatGuideHtml}</ul><h2>${escapeHtml(content.stepsHeading)}</h2><ol>${stepsHtml}</ol><h2>${escapeHtml(content.faqHeading)}</h2><dl>${faqsHtml}</dl><nav aria-label="Related Daxora pages"><ul>${navLinks}</ul></nav></main></noscript>`;
 }
 
-export function applySeoToHtml(rawHtml: string, page: SeoPageConfig): string {
+export function applySeoToHtml(
+  rawHtml: string,
+  page: SeoPageConfig,
+  contactEmail?: string
+): string {
   let html = rawHtml;
 
   html = replaceOrInsertHeadTag(
@@ -101,15 +122,21 @@ export function applySeoToHtml(rawHtml: string, page: SeoPageConfig): string {
   html = upsertMeta(html, 'name', 'description', page.description);
   html = upsertMeta(html, 'name', 'robots', 'index, follow');
   html = upsertMeta(html, 'property', 'og:site_name', SITE_NAME);
+  html = upsertMeta(html, 'property', 'og:locale', 'en_US');
   html = upsertMeta(html, 'property', 'og:title', page.title);
   html = upsertMeta(html, 'property', 'og:description', page.description);
   html = upsertMeta(html, 'property', 'og:type', 'website');
   html = upsertMeta(html, 'property', 'og:url', page.canonicalUrl);
+  html = upsertMeta(html, 'property', 'og:image', OG_IMAGE_URL);
+  html = upsertMeta(html, 'property', 'og:image:type', 'image/jpeg');
+  html = upsertMeta(html, 'property', 'og:image:alt', page.ogImageAlt);
   html = upsertMeta(html, 'name', 'twitter:card', 'summary_large_image');
   html = upsertMeta(html, 'name', 'twitter:title', page.title);
   html = upsertMeta(html, 'name', 'twitter:description', page.description);
+  html = upsertMeta(html, 'name', 'twitter:image', OG_IMAGE_URL);
+  html = upsertMeta(html, 'name', 'twitter:image:alt', page.ogImageAlt);
   html = upsertCanonical(html, page.canonicalUrl);
-  html = upsertJsonLd(html, page);
+  html = upsertJsonLd(html, page, contactEmail);
 
   const noscriptBlock = buildNoscriptFallback(page);
   const existingNoscript =

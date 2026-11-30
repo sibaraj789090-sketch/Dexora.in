@@ -72,7 +72,7 @@ export function SupportedPlatformsSection({ t, onNavigate }: SupportedPlatformsS
                   }}
                   className="inline-flex items-center gap-1.5 text-xs font-bold text-[#7C3AED] transition-colors hover:text-[#5B21B6]"
                 >
-                  <span>{pageMeta.breadcrumbLabel}</span>
+                  <span>Open {pageMeta.breadcrumbLabel}</span>
                   <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
                 </a>
               </div>

@@ -1,9 +1,17 @@
 {
-  "name": "Video Downloader",
-  "short_name": "Video DL",
-  "description": "Download authorized public videos from YouTube, Instagram Reels, and Facebook in a few simple steps.",
+  "name": "Daxora — Social Media Video Downloader",
+  "short_name": "Daxora",
+  "description": "Download publicly accessible videos from YouTube, Instagram Reels, and Facebook in MP4 or audio formats right in your browser.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#F8F9FC",
-  "theme_color": "#7C3AED"
+  "theme_color": "#7C3AED",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
 }

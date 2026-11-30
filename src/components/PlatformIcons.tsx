@@ -1,3 +1,4 @@
+import { useId } from 'react';
 import type { SupportedPlatform } from '../types/video';
 
 interface IconProps {
@@ -5,6 +6,7 @@ interface IconProps {
 }
 
 export function BrandMark({ className = 'w-8 h-8' }: IconProps) {
+  const gradId = useId();
   return (
     <svg
       viewBox="0 0 36 36"
@@ -14,7 +16,7 @@ export function BrandMark({ className = 'w-8 h-8' }: IconProps) {
     >
       <defs>
         <linearGradient
-          id="vd-light-brand-grad"
+          id={gradId}
           x1="2"
           y1="2"
           x2="34"
@@ -26,7 +28,7 @@ export function BrandMark({ className = 'w-8 h-8' }: IconProps) {
           <stop offset="1" stopColor="#2563EB" />
         </linearGradient>
       </defs>
-      <rect x="2" y="2" width="32" height="32" rx="10" fill="url(#vd-light-brand-grad)" />
+      <rect x="2" y="2" width="32" height="32" rx="10" fill={`url(#${gradId})`} />
       <path
         d="M18 10.5V21.25M18 21.25L13.5 16.75M18 21.25L22.5 16.75M12.25 25H23.75"
         stroke="#FFFFFF"
@@ -51,16 +53,17 @@ export function YouTubeIcon({ className = 'w-5 h-5' }: IconProps) {
 }
 
 export function InstagramIcon({ className = 'w-5 h-5' }: IconProps) {
+  const gradId = useId();
   return (
     <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" className={className}>
       <defs>
-        <linearGradient id="ig-light-grad" x1="3" y1="21" x2="21" y2="3" gradientUnits="userSpaceOnUse">
+        <linearGradient id={gradId} x1="3" y1="21" x2="21" y2="3" gradientUnits="userSpaceOnUse">
           <stop stopColor="#F59E0B" />
           <stop offset="0.5" stopColor="#EC4899" />
           <stop offset="1" stopColor="#8B5CF6" />
         </linearGradient>
       </defs>
-      <rect x="2.5" y="2.5" width="19" height="19" rx="5.5" fill="url(#ig-light-grad)" />
+      <rect x="2.5" y="2.5" width="19" height="19" rx="5.5" fill={`url(#${gradId})`} />
       <rect x="6.5" y="6.5" width="11" height="11" rx="3" stroke="#FFFFFF" strokeWidth="1.75" />
       <circle cx="12" cy="12" r="2.6" stroke="#FFFFFF" strokeWidth="1.75" />
       <circle cx="15.4" cy="8.6" r="0.9" fill="#FFFFFF" />

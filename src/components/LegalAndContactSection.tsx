@@ -9,6 +9,7 @@ import {
   Shield,
 } from 'lucide-react';
 import type { TranslationStrings } from '../i18n/translations';
+import { CONTACT_EMAIL } from '../seo/pages';
 
 interface LegalAndContactSectionProps {
   t: TranslationStrings;
@@ -220,16 +221,23 @@ export function LegalAndContactSection({ t }: LegalAndContactSectionProps) {
             <span>{t.contact.submit}</span>
           </button>
 
-          <div className="flex items-center justify-center gap-2 pt-1 text-xs text-slate-500">
-            <Mail className="h-3.5 w-3.5 text-[#7C3AED]" aria-hidden="true" />
-            <span>{t.contact.directEmailNote}:</span>
-            <a
-              href="mailto:support@videodownloader.app"
-              className="font-semibold text-slate-700 hover:text-[#7C3AED] hover:underline"
-            >
-              support@videodownloader.app
-            </a>
-          </div>
+          {CONTACT_EMAIL ? (
+            <div className="flex items-center justify-center gap-2 pt-1 text-xs text-slate-500">
+              <Mail className="h-3.5 w-3.5 text-[#7C3AED]" aria-hidden="true" />
+              <span>{t.contact.directEmailNote}:</span>
+              <a
+                href={`mailto:${CONTACT_EMAIL}`}
+                className="font-semibold text-slate-700 hover:text-[#7C3AED] hover:underline"
+              >
+                {CONTACT_EMAIL}
+              </a>
+            </div>
+          ) : (
+            <div className="flex items-center justify-center gap-2 pt-1 text-center text-xs text-slate-500">
+              <Mail className="h-3.5 w-3.5 shrink-0 text-[#7C3AED]" aria-hidden="true" />
+              <span>{t.contact.emailPendingNotice}</span>
+            </div>
+          )}
         </form>
       </section>
     </div>

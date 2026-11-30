@@ -55,7 +55,7 @@
       "destination": "/facebook-video-downloader.html"
     },
     {
-      "source": "/((?!api/|assets/|sitemap\\.xml$|robots\\.txt$|manifest\\.webmanifest$|youtube-video-downloader(?:\\.html)?$|instagram-reels-downloader(?:\\.html)?$|facebook-video-downloader(?:\\.html)?$).*)",
+      "source": "/((?!api/|assets/|sitemap\\.xml$|robots\\.txt$|manifest\\.webmanifest$|favicon\\.svg$|og-image\\.jpg$|youtube-video-downloader(?:\\.html)?$|instagram-reels-downloader(?:\\.html)?$|facebook-video-downloader(?:\\.html)?$).*)",
       "destination": "/index.html"
     }
   ]

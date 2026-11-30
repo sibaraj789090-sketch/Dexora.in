@@ -85,6 +85,36 @@ export function PlatformLandingContent({
         </div>
       </section>
 
+      {/* Platform-Specific Format & Technical Guide */}
+      <section
+        aria-labelledby="platform-format-guide-heading"
+        className="space-y-6 rounded-3xl border border-slate-200/80 bg-white p-6 sm:p-8 shadow-[0_10px_28px_-18px_rgba(99,102,241,0.14)]"
+      >
+        <div className="space-y-2">
+          <h2
+            id="platform-format-guide-heading"
+            className="text-xl sm:text-2xl font-extrabold tracking-tight text-slate-900"
+          >
+            {content.formatGuideHeading}
+          </h2>
+          <p className="text-sm sm:text-base leading-relaxed text-slate-600">
+            {content.formatGuideIntro}
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+          {content.formatGuideItems.map((item) => (
+            <article
+              key={item.label}
+              className="space-y-2 rounded-2xl border border-slate-200/80 bg-[#F8F9FC] p-5"
+            >
+              <h3 className="text-sm sm:text-base font-bold text-slate-900">{item.label}</h3>
+              <p className="text-sm leading-relaxed text-slate-600">{item.detail}</p>
+            </article>
+          ))}
+        </div>
+      </section>
+
       {/* Step-by-Step Instructions */}
       <section id="how-it-works" className="scroll-mt-24 space-y-8">
         <div className="mx-auto max-w-2xl space-y-2.5 text-center">
@@ -149,9 +179,12 @@ export function PlatformLandingContent({
       </section>
 
       {/* Platform-Specific FAQs */}
-      <section id="faq" className="scroll-mt-24 space-y-8">
+      <section id="faq" aria-labelledby="platform-faq-heading" className="scroll-mt-24 space-y-8">
         <div className="mx-auto max-w-2xl space-y-2.5 text-center">
-          <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900">
+          <h2
+            id="platform-faq-heading"
+            className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900"
+          >
             {content.faqHeading}
           </h2>
           <p className="text-sm sm:text-base leading-relaxed text-slate-600">
@@ -162,30 +195,40 @@ export function PlatformLandingContent({
         <div className="mx-auto max-w-3xl space-y-3">
           {content.faqs.map((faq, index) => {
             const isOpen = openFaq === index;
+            const buttonId = `${platform}-faq-trigger-${index}`;
+            const panelId = `${platform}-faq-panel-${index}`;
             return (
               <div
                 key={faq.question}
                 className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-[0_8px_24px_-18px_rgba(99,102,241,0.14)]"
               >
-                <button
-                  type="button"
-                  onClick={() => setOpenFaq(isOpen ? null : index)}
-                  aria-expanded={isOpen}
-                  className="flex min-h-[56px] w-full items-center justify-between gap-4 px-5 py-4 text-left text-sm sm:text-base font-bold text-slate-900 transition-colors hover:text-[#7C3AED] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#7C3AED] cursor-pointer"
+                <h3 className="m-0">
+                  <button
+                    id={buttonId}
+                    type="button"
+                    onClick={() => setOpenFaq(isOpen ? null : index)}
+                    aria-expanded={isOpen}
+                    aria-controls={panelId}
+                    className="flex min-h-[56px] w-full items-center justify-between gap-4 px-5 py-4 text-left text-sm sm:text-base font-bold text-slate-900 transition-colors hover:text-[#7C3AED] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#7C3AED] cursor-pointer"
+                  >
+                    <span>{faq.question}</span>
+                    <ChevronDown
+                      className={`h-5 w-5 shrink-0 text-slate-400 transition-transform duration-200 ${
+                        isOpen ? 'rotate-180 text-[#7C3AED]' : ''
+                      }`}
+                      aria-hidden="true"
+                    />
+                  </button>
+                </h3>
+                <div
+                  id={panelId}
+                  role="region"
+                  aria-labelledby={buttonId}
+                  hidden={!isOpen}
+                  className="border-t border-slate-100 px-5 pb-5 pt-3.5 text-sm leading-relaxed text-slate-600"
                 >
-                  <span>{faq.question}</span>
-                  <ChevronDown
-                    className={`h-5 w-5 shrink-0 text-slate-400 transition-transform duration-200 ${
-                      isOpen ? 'rotate-180 text-[#7C3AED]' : ''
-                    }`}
-                    aria-hidden="true"
-                  />
-                </button>
-                {isOpen && (
-                  <div className="border-t border-slate-100 px-5 pb-5 pt-3.5 text-sm leading-relaxed text-slate-600">
-                    {faq.answer}
-                  </div>
-                )}
+                  {faq.answer}
+                </div>
               </div>
             );
           })}
@@ -241,7 +284,7 @@ export function PlatformLandingContent({
               </p>
             </div>
             <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#7C3AED]">
-              <span>/</span>
+              <span>{content.homeLinkCta}</span>
               <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" aria-hidden="true" />
             </span>
           </a>

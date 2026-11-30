@@ -2,11 +2,14 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
-import {defineConfig} from 'vite';
+import {defineConfig, loadEnv} from 'vite';
 import {applySeoToHtml} from './src/seo/html.ts';
 import {SEO_PAGES, buildSitemapXml} from './src/seo/pages.ts';
 
-export default defineConfig(() => {
+export default defineConfig(({mode}) => {
+  const env = loadEnv(mode, process.cwd(), 'VITE_');
+  const configuredContactEmail = env.VITE_CONTACT_EMAIL || process.env.VITE_CONTACT_EMAIL || '';
+
   return {
     plugins: [
       react(),
@@ -67,7 +70,7 @@ export default defineConfig(() => {
 
           const baseHtml = fs.readFileSync(indexPath, 'utf-8');
           for (const page of SEO_PAGES) {
-            const pageHtml = applySeoToHtml(baseHtml, page);
+            const pageHtml = applySeoToHtml(baseHtml, page, configuredContactEmail);
             const targetFile =
               page.path === '/'
                 ? indexPath
@@ -80,6 +83,20 @@ export default defineConfig(() => {
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.'),
+      },
+    },
+    build: {
+      rollupOptions: {
+        output: {
+          manualChunks(id: string) {
+            if (id.includes('node_modules/react-dom') || id.includes('node_modules/react/')) {
+              return 'react-vendor';
+            }
+            if (id.includes('node_modules/lucide-react')) {
+              return 'icons-vendor';
+            }
+          },
+        },
       },
     },
     server: {

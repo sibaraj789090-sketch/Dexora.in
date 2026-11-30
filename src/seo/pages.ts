@@ -3,6 +3,33 @@ import type { Language, SupportedPlatform } from '../types/video';
 export const CANONICAL_ORIGIN = 'https://www.daxora.in';
 export const SITE_NAME = 'Daxora';
 export const DEFAULT_LASTMOD = '2026-11-29';
+export const OG_IMAGE_URL = `${CANONICAL_ORIGIN}/og-image.jpg`;
+export const LOGO_URL = `${CANONICAL_ORIGIN}/favicon.svg`;
+
+const CONFIGURED_EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+export function normalizeConfiguredEmail(value?: string | null): string {
+  const trimmed = (value || '').trim();
+  return CONFIGURED_EMAIL_RE.test(trimmed) ? trimmed : '';
+}
+
+function resolveDefaultContactEmail(): string {
+  const fromVite =
+    typeof import.meta !== 'undefined' &&
+    typeof (import.meta as ImportMeta & { env?: Record<string, string | undefined> }).env !==
+      'undefined'
+      ? (import.meta as ImportMeta & { env?: Record<string, string | undefined> }).env
+          ?.VITE_CONTACT_EMAIL
+      : undefined;
+
+  const fromProcess =
+    typeof process !== 'undefined' && process.env ? process.env.VITE_CONTACT_EMAIL : undefined;
+
+  return normalizeConfiguredEmail(fromVite || fromProcess);
+}
+
+// Configurable via VITE_CONTACT_EMAIL; remains empty until a real address is provided.
+export const CONTACT_EMAIL = resolveDefaultContactEmail();
 
 export type PageRoutePath =
   | '/'
@@ -21,6 +48,7 @@ export interface SeoPageConfig {
   canonicalUrl: string;
   title: string;
   description: string;
+  ogImageAlt: string;
   h1: string;
   lastmod: string;
   changefreq: 'daily' | 'weekly' | 'monthly';
@@ -42,6 +70,12 @@ export interface PlatformLandingLocalizedContent {
     title: string;
     description: string;
   }>;
+  formatGuideHeading: string;
+  formatGuideIntro: string;
+  formatGuideItems: Array<{
+    label: string;
+    detail: string;
+  }>;
   supportedLinksHeading: string;
   supportedLinksNote: string;
   supportedLinkExamples: string[];
@@ -61,7 +95,65 @@ export interface PlatformLandingLocalizedContent {
   relatedSubtitle: string;
   homeLinkLabel: string;
   homeLinkDescription: string;
+  homeLinkCta: string;
 }
+
+export const HOME_FAQS: Record<Language, SeoFaqItem[]> = {
+  en: [
+    {
+      question: 'Which platforms are supported right now?',
+      answer:
+        'Daxora supports publicly accessible links from YouTube (standard videos and Shorts), Instagram Reels and video posts, and Facebook videos (including Watch, Reels, and fb.watch links) where platform access permits.',
+    },
+    {
+      question: 'Why did a private or login-required video fail to download?',
+      answer:
+        'To respect platform security and user privacy, Daxora only works with publicly accessible videos you own or are authorized to save. It never bypasses logins, private posts, DRM, or paywalls.',
+    },
+    {
+      question: 'How do I pick HD video or audio-only formats?',
+      answer:
+        'After pasting your link and tapping Download, Daxora inspects the source and displays Video + Audio and Audio Only tabs with every available quality option and estimated file size.',
+    },
+    {
+      question: 'Are my downloaded videos stored on the server?',
+      answer:
+        'No. Videos are processed in isolated temporary folders only for the duration of your transfer and are cleaned up automatically shortly after download or expiration.',
+    },
+    {
+      question: 'Is there a file size limit?',
+      answer:
+        'Yes, downloads are capped at the server maximum (default 250 MB) to keep processing fast and reliable. If a resolution exceeds the limit, simply pick a smaller quality option.',
+    },
+  ],
+  hi: [
+    {
+      question: 'कौन-कौन से प्लेटफ़ॉर्म समर्थित हैं?',
+      answer:
+        'Daxora YouTube (वीडियो और Shorts), Instagram Reels और Facebook वीडियो (Watch, Reels व fb.watch लिंक सहित) के पब्लिक लिंक सपोर्ट करता है।',
+    },
+    {
+      question: 'प्राइवेट या लॉगिन वाले वीडियो डाउनलोड क्यों नहीं होते?',
+      answer:
+        'हम प्लेटफ़ॉर्म सुरक्षा और गोपनीयता का सम्मान करते हैं। Daxora केवल पब्लिक व अधिकृत वीडियो के लिए है और लॉगिन, DRM या पेवॉल को बायपास नहीं करता।',
+    },
+    {
+      question: 'HD या केवल ऑडियो कैसे चुनें?',
+      answer:
+        'लिंक पेस्ट करके डाउनलोड दबाने के बाद वीडियो + ऑडियो और केवल ऑडियो टैब में सभी उपलब्ध क्वालिटी और अनुमानित फ़ाइल साइज दिखाई देते हैं।',
+    },
+    {
+      question: 'क्या वीडियो सर्वर पर सेव रहते हैं?',
+      answer:
+        'नहीं। अस्थायी फ़ाइलें केवल ट्रांसफ़र के दौरान बनती हैं और उसके बाद अपने आप हटा दी जाती हैं।',
+    },
+    {
+      question: 'क्या फ़ाइल साइज की कोई सीमा है?',
+      answer:
+        'हाँ, तेज़ सेवा के लिए सर्वर पर अधिकतम साइज सीमा (250 MB) लागू है। बड़ी फ़ाइल होने पर कम रेज़ोल्यूशन चुनें।',
+    },
+  ],
+};
 
 export const SEO_PAGES: readonly SeoPageConfig[] = [
   {
@@ -71,6 +163,7 @@ export const SEO_PAGES: readonly SeoPageConfig[] = [
     title: 'Daxora – Video Downloader for YouTube, Reels & Facebook',
     description:
       'Download publicly accessible videos from YouTube, Instagram Reels, and Facebook in MP4 or audio formats right in your browser with Daxora.',
+    ogImageAlt: 'Daxora — Social Media Video Downloader for YouTube, Instagram Reels, and Facebook',
     h1: 'Social Media Video Downloader',
     lastmod: DEFAULT_LASTMOD,
     changefreq: 'weekly',
@@ -85,6 +178,7 @@ export const SEO_PAGES: readonly SeoPageConfig[] = [
     title: 'YouTube Video Downloader – Save MP4 & Audio | Daxora',
     description:
       'Analyze and download publicly accessible YouTube videos and Shorts in MP4 or M4A audio formats directly in your browser. Fast, mobile-friendly, no login.',
+    ogImageAlt: 'Daxora YouTube Video Downloader — Save public YouTube videos and Shorts in MP4 or M4A audio',
     h1: 'YouTube Video Downloader',
     lastmod: DEFAULT_LASTMOD,
     changefreq: 'weekly',
@@ -99,6 +193,7 @@ export const SEO_PAGES: readonly SeoPageConfig[] = [
     title: 'Instagram Reels Downloader with Audio (MP4) | Daxora',
     description:
       'Download publicly accessible Instagram Reels and video posts in MP4 with original audio preserved. Automatic FFmpeg audio merging, mobile-ready, no login.',
+    ogImageAlt: 'Daxora Instagram Reels Downloader — Save public Instagram Reels in MP4 with verified audio',
     h1: 'Instagram Reels Downloader',
     lastmod: DEFAULT_LASTMOD,
     changefreq: 'weekly',
@@ -113,6 +208,7 @@ export const SEO_PAGES: readonly SeoPageConfig[] = [
     title: 'Facebook Video & Reels Downloader in MP4 | Daxora',
     description:
       'Save publicly accessible Facebook Watch videos, Reels, and fb.watch clips in HD or SD MP4 directly to your phone or computer with Daxora.',
+    ogImageAlt: 'Daxora Facebook Video Downloader — Save public Facebook Watch videos and Reels in MP4',
     h1: 'Facebook Video Downloader',
     lastmod: DEFAULT_LASTMOD,
     changefreq: 'weekly',
@@ -177,6 +273,26 @@ export const PLATFORM_LANDING_CONTENT: Record<
           title: 'Safe File Size & Direct Streaming',
           description:
             'Files up to 250 MB are streamed directly to your browser with live progress, and temporary server files are deleted automatically.',
+        },
+      ],
+      formatGuideHeading: 'YouTube Format & Resolution Notes',
+      formatGuideIntro:
+        'How Daxora prepares different YouTube stream types for reliable playback across phones and computers:',
+      formatGuideItems: [
+        {
+          label: 'Adaptive HD MP4 (720p, 1080p & higher)',
+          detail:
+            'YouTube separates HD video and audio tracks. Daxora downloads both streams and merges them with FFmpeg into a single MP4 with compatible audio.',
+        },
+        {
+          label: 'YouTube Shorts Vertical Clips',
+          detail:
+            'Public /shorts/ links are normalized automatically and listed with their real vertical resolutions so they play cleanly in mobile galleries.',
+        },
+        {
+          label: 'Audio-Only Tracks (M4A / WebM)',
+          detail:
+            'For podcasts, lectures, or talks you are authorized to save, open the Audio Only tab to download just the audio stream at a smaller file size.',
         },
       ],
       supportedLinksHeading: 'Supported YouTube Link Formats',
@@ -253,6 +369,7 @@ export const PLATFORM_LANDING_CONTENT: Record<
       homeLinkLabel: 'Daxora All-in-One Video Downloader',
       homeLinkDescription:
         'Return to the main Daxora homepage to analyze links from YouTube, Instagram, or Facebook in one place.',
+      homeLinkCta: 'Open All-in-One Downloader',
     },
     hi: {
       eyebrow: 'YouTube MP4 और ऑडियो सेवर',
@@ -287,6 +404,25 @@ export const PLATFORM_LANDING_CONTENT: Record<
           title: 'सुरक्षित 250 MB सीमा और डायरेक्ट सेव',
           description:
             '250 MB तक की फाइलें लाइव प्रोग्रेस के साथ सीधे आपके ब्राउज़र में सेव होती हैं और अस्थायी फाइलें अपने आप हट जाती हैं।',
+        },
+      ],
+      formatGuideHeading: 'YouTube फॉर्मेट और क्वालिटी जानकारी',
+      formatGuideIntro: 'अलग-अलग YouTube स्ट्रीम को Daxora कैसे तैयार करता है:',
+      formatGuideItems: [
+        {
+          label: 'एडैप्टिव HD MP4 (720p, 1080p व अधिक)',
+          detail:
+            'YouTube पर HD वीडियो और ऑडियो अलग स्ट्रीम में आते हैं। Daxora दोनों को FFmpeg से एक ही MP4 फाइल में मर्ज करता है।',
+        },
+        {
+          label: 'YouTube Shorts वर्टिकल वीडियो',
+          detail:
+            'पब्लिक /shorts/ लिंक स्वतः पहचाने जाते हैं और मोबाइल गैलरी में चलने योग्य MP4 में सेव होते हैं।',
+        },
+        {
+          label: 'ऑडियो-ओनली ट्रैक (M4A / WebM)',
+          detail:
+            'केवल ऑडियो चाहिए हो तो Audio Only टैब से कम फाइल साइज़ में सीधे ऑडियो सेव करें।',
         },
       ],
       supportedLinksHeading: 'सपोर्टेड YouTube लिंक फॉर्मेट',
@@ -358,6 +494,7 @@ export const PLATFORM_LANDING_CONTENT: Record<
       homeLinkLabel: 'Daxora ऑल-इन-वन वीडियो डाउनलोडर',
       homeLinkDescription:
         'एक ही जगह YouTube, Instagram और Facebook वीडियो डाउनलोड करने के लिए मुख्य होमपेज पर जाएँ।',
+      homeLinkCta: 'मुख्य डाउनलोडर खोलें',
     },
   },
   instagram: {
@@ -394,6 +531,26 @@ export const PLATFORM_LANDING_CONTENT: Record<
           title: 'Share Links & Standard Reel URLs',
           description:
             'Supports /reel/, /reels/, /share/reel/, /p/, and /tv/ public video links copied directly from the Instagram app.',
+        },
+      ],
+      formatGuideHeading: 'How Instagram Reels Audio & Video Are Handled',
+      formatGuideIntro:
+        'Why Daxora preserves sound reliably on public Reels where basic downloaders often output muted files:',
+      formatGuideItems: [
+        {
+          label: 'DASH Video + AAC Audio Merging',
+          detail:
+            'When Instagram serves higher-resolution Reels as separate video and audio streams, Daxora merges them on the server with FFmpeg into a standard MP4.',
+        },
+        {
+          label: 'FFprobe Audio Stream Verification',
+          detail:
+            'Before delivering any Instagram MP4, our backend verifies with FFprobe that an audio stream exists—never silently returning a muted file as a false success.',
+        },
+        {
+          label: 'Combined Original MP4 Fallback',
+          detail:
+            'When Instagram offers a single combined audio-video stream, Daxora lists it directly so you can save the original MP4 container with zero re-encoding loss.',
         },
       ],
       supportedLinksHeading: 'Supported Instagram Link Formats',
@@ -470,6 +627,7 @@ export const PLATFORM_LANDING_CONTENT: Record<
       homeLinkLabel: 'Daxora All-in-One Video Downloader',
       homeLinkDescription:
         'Return to the main Daxora homepage to download public videos from YouTube, Instagram, and Facebook.',
+      homeLinkCta: 'Open All-in-One Downloader',
     },
     hi: {
       eyebrow: 'Instagram Reels MP4 + ऑडियो',
@@ -504,6 +662,25 @@ export const PLATFORM_LANDING_CONTENT: Record<
           title: 'सभी पब्लिक Reel लिंक फॉर्मेट',
           description:
             'Instagram ऐप से कॉपी किए गए /reel/, /reels/, /share/reel/, /p/ और /tv/ पब्लिक वीडियो लिंक सपोर्ट करता है।',
+        },
+      ],
+      formatGuideHeading: 'Instagram Reels ऑडियो और वीडियो प्रोसेसिंग',
+      formatGuideIntro: 'पब्लिक Reels में साफ़ ऑडियो सुनिश्चित करने के लिए Daxora की तकनीक:',
+      formatGuideItems: [
+        {
+          label: 'DASH वीडियो + AAC ऑडियो मर्जिंग',
+          detail:
+            'जब Instagram अलग-अलग HD वीडियो और ऑडियो ट्रैक देता है, तो Daxora FFmpeg से दोनों को मानक MP4 में मर्ज करता है।',
+        },
+        {
+          label: 'FFprobe ऑडियो वेरिफिकेशन',
+          detail:
+            'फाइल भेजने से पहले सर्वर FFprobe से जाँचता है कि MP4 में ऑडियो ट्रैक मौजूद है, ताकि म्यूट फाइल न मिले।',
+        },
+        {
+          label: 'Original MP4 विकल्प',
+          detail:
+            'जब Instagram कंबाइंड ऑडियो-वीडियो स्ट्रीम देता है, तो आप सीधे Original MP4 चुनकर सेव कर सकते हैं।',
         },
       ],
       supportedLinksHeading: 'सपोर्टेड Instagram लिंक फॉर्मेट',
@@ -575,6 +752,7 @@ export const PLATFORM_LANDING_CONTENT: Record<
       homeLinkLabel: 'Daxora ऑल-इन-वन वीडियो डाउनलोडर',
       homeLinkDescription:
         'YouTube, Instagram और Facebook वीडियो एक ही जगह डाउनलोड करने के लिए मुख्य होमपेज पर जाएँ।',
+      homeLinkCta: 'मुख्य डाउनलोडर खोलें',
     },
   },
   facebook: {
@@ -611,6 +789,26 @@ export const PLATFORM_LANDING_CONTENT: Record<
           title: 'No Login & Automatic Cleanup',
           description:
             'No Facebook account sign-in is required for public links. Files up to 250 MB stream directly, and temporary server files expire automatically.',
+        },
+      ],
+      formatGuideHeading: 'Facebook Video & Reels Quality Notes',
+      formatGuideIntro:
+        'What to expect when downloading public Facebook Watch clips, page uploads, and Reels:',
+      formatGuideItems: [
+        {
+          label: 'HD vs. Standard Definition (SD) MP4',
+          detail:
+            'Facebook commonly provides separate HD and SD encodings. Daxora surfaces each real quality returned for that post so you can choose clarity or smaller file size.',
+        },
+        {
+          label: 'Short Links (fb.watch) & Mobile URLs',
+          detail:
+            'Share links copied from the Facebook mobile app—including fb.watch redirects and m.facebook.com links—are resolved cleanly on the server.',
+        },
+        {
+          label: 'Public Audience Requirement',
+          detail:
+            'Only posts shared with the Public audience can be inspected without logging in. Friends-only videos and private group uploads remain inaccessible by design.',
         },
       ],
       supportedLinksHeading: 'Supported Facebook Link Formats',
@@ -687,6 +885,7 @@ export const PLATFORM_LANDING_CONTENT: Record<
       homeLinkLabel: 'Daxora All-in-One Video Downloader',
       homeLinkDescription:
         'Return to the main Daxora homepage to analyze links from YouTube, Instagram, or Facebook.',
+      homeLinkCta: 'Open All-in-One Downloader',
     },
     hi: {
       eyebrow: 'Facebook Watch और Reels MP4',
@@ -721,6 +920,25 @@ export const PLATFORM_LANDING_CONTENT: Record<
           title: 'बिना लॉगिन और ऑटो क्लीनअप',
           description:
             'पब्लिक वीडियो के लिए लॉगिन की ज़रूरत नहीं। 250 MB तक की फाइलें सीधे स्ट्रीम होती हैं और अस्थायी फाइलें अपने आप हट जाती हैं।',
+        },
+      ],
+      formatGuideHeading: 'Facebook वीडियो और Reels क्वालिटी जानकारी',
+      formatGuideIntro: 'पब्लिक Facebook Watch, पेज वीडियो और Reels से जुड़ी मुख्य बातें:',
+      formatGuideItems: [
+        {
+          label: 'HD और SD MP4 विकल्प',
+          detail:
+            'Facebook अक्सर HD और Standard (SD) दोनों स्ट्रीम देता है। Daxora हर उपलब्ध क्वालिटी और फाइल साइज़ पहले ही दिखाता है।',
+        },
+        {
+          label: 'fb.watch और मोबाइल लिंक',
+          detail:
+            'Facebook ऐप से कॉपी किए गए fb.watch शॉर्ट लिंक और m.facebook.com लिंक सर्वर पर स्वतः पहचाने जाते हैं।',
+        },
+        {
+          label: 'केवल पब्लिक वीडियो सपोर्ट',
+          detail:
+            'बिना लॉगिन के केवल Public ऑडियंस वाले वीडियो ही डाउनलोड होते हैं; Friends-only या प्राइवेट ग्रुप पोस्ट सपोर्ट नहीं किए जाते।',
         },
       ],
       supportedLinksHeading: 'सपोर्टेड Facebook लिंक फॉर्मेट',
@@ -792,6 +1010,7 @@ export const PLATFORM_LANDING_CONTENT: Record<
       homeLinkLabel: 'Daxora ऑल-इन-वन वीडियो डाउनलोडर',
       homeLinkDescription:
         'YouTube, Instagram और Facebook वीडियो एक ही जगह सेव करने के लिए मुख्य होमपेज पर जाएँ।',
+      homeLinkCta: 'मुख्य डाउनलोडर खोलें',
     },
   },
 };
@@ -813,16 +1032,84 @@ ${entries}
 `;
 }
 
-export function buildPageJsonLd(page: SeoPageConfig): Record<string, unknown> {
+export function buildPageJsonLd(
+  page: SeoPageConfig,
+  contactEmailOverride?: string
+): Record<string, unknown> {
+  const orgId = `${CANONICAL_ORIGIN}/#organization`;
+  const websiteId = `${CANONICAL_ORIGIN}/#website`;
+  const webAppId = `${page.canonicalUrl}#webapp`;
+  const webPageId = `${page.canonicalUrl}#webpage`;
+  const resolvedEmail =
+    contactEmailOverride !== undefined
+      ? normalizeConfiguredEmail(contactEmailOverride)
+      : CONTACT_EMAIL;
+
+  const organizationNode: Record<string, unknown> = {
+    '@type': 'Organization',
+    '@id': orgId,
+    name: SITE_NAME,
+    url: `${CANONICAL_ORIGIN}/`,
+    logo: {
+      '@type': 'ImageObject',
+      url: LOGO_URL,
+    },
+    description:
+      'Daxora provides browser-based video saving tools for publicly accessible YouTube, Instagram Reels, and Facebook videos.',
+  };
+
+  if (resolvedEmail) {
+    organizationNode.contactPoint = {
+      '@type': 'ContactPoint',
+      email: resolvedEmail,
+      contactType: 'customer support',
+      availableLanguage: ['English', 'Hindi'],
+    };
+  }
+
   const graph: Array<Record<string, unknown>> = [
+    organizationNode,
+    {
+      '@type': 'WebSite',
+      '@id': websiteId,
+      url: `${CANONICAL_ORIGIN}/`,
+      name: SITE_NAME,
+      alternateName: 'Daxora Video Downloader',
+      inLanguage: ['en', 'hi'],
+      publisher: {
+        '@id': orgId,
+      },
+    },
+    {
+      '@type': 'WebPage',
+      '@id': webPageId,
+      url: page.canonicalUrl,
+      name: page.title,
+      description: page.description,
+      inLanguage: 'en',
+      isPartOf: {
+        '@id': websiteId,
+      },
+      about: {
+        '@id': webAppId,
+      },
+      primaryImageOfPage: {
+        '@type': 'ImageObject',
+        url: OG_IMAGE_URL,
+      },
+    },
     {
       '@type': 'WebApplication',
-      '@id': `${page.canonicalUrl}#webapp`,
+      '@id': webAppId,
       name: page.platform ? `${SITE_NAME} ${page.h1}` : `${SITE_NAME} Social Media Video Downloader`,
       url: page.canonicalUrl,
       applicationCategory: 'MultimediaApplication',
       operatingSystem: 'All',
+      browserRequirements: 'Requires JavaScript. Compatible with modern mobile and desktop browsers.',
       description: page.description,
+      publisher: {
+        '@id': orgId,
+      },
       offers: {
         '@type': 'Offer',
         price: '0',
@@ -849,11 +1136,18 @@ export function buildPageJsonLd(page: SeoPageConfig): Record<string, unknown> {
         },
       ],
     });
+  }
 
-    const faqs = PLATFORM_LANDING_CONTENT[page.platform].en.faqs;
+  // Only emit FAQPage structured data for FAQs genuinely visible to users on this exact page
+  const visibleFaqs = page.platform
+    ? PLATFORM_LANDING_CONTENT[page.platform].en.faqs
+    : HOME_FAQS.en;
+
+  if (visibleFaqs.length > 0) {
     graph.push({
       '@type': 'FAQPage',
-      mainEntity: faqs.map((faq) => ({
+      '@id': `${page.canonicalUrl}#faq`,
+      mainEntity: visibleFaqs.map((faq) => ({
         '@type': 'Question',
         name: faq.question,
         acceptedAnswer: {
