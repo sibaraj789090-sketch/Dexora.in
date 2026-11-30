@@ -187,6 +187,33 @@ async function createServer() {
     proxyToFlask(`/api${req.url}`, req, res);
   });
 
+  // Serve static SEO files directly with strict MIME types before SPA fallback
+  const staticSeoRoot = IS_PROD
+    ? path.resolve(__dirname, 'dist')
+    : path.resolve(__dirname, 'public');
+
+  app.get('/sitemap.xml', (_req, res) => {
+    const sitemapPath = path.join(staticSeoRoot, 'sitemap.xml');
+    if (!fs.existsSync(sitemapPath)) {
+      res.status(404).type('text/plain').send('Not Found');
+      return;
+    }
+    res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.sendFile(sitemapPath);
+  });
+
+  app.get('/robots.txt', (_req, res) => {
+    const robotsPath = path.join(staticSeoRoot, 'robots.txt');
+    if (!fs.existsSync(robotsPath)) {
+      res.status(404).type('text/plain').send('Not Found');
+      return;
+    }
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.sendFile(robotsPath);
+  });
+
   if (!IS_PROD) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
