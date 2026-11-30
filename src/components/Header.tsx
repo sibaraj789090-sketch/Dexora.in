@@ -2,11 +2,14 @@ import { useEffect, useState } from 'react';
 import { Download, Languages, Menu, X } from 'lucide-react';
 import type { Language } from '../types/video';
 import type { TranslationStrings } from '../i18n/translations';
+import { SEO_PAGES, type PageRoutePath } from '../seo/pages';
 import { BrandMark } from './PlatformIcons';
 
 interface HeaderProps {
   t: TranslationStrings;
   lang: Language;
+  currentPath?: PageRoutePath;
+  onNavigate?: (path: PageRoutePath, hash?: string) => void;
   onToggleLanguage: () => void;
   onInstallClick: () => void;
 }
@@ -14,6 +17,8 @@ interface HeaderProps {
 export function Header({
   t,
   lang,
+  currentPath = '/',
+  onNavigate,
   onToggleLanguage,
   onInstallClick,
 }: HeaderProps) {
@@ -38,17 +43,41 @@ export function Header({
     };
   }, [menuOpen]);
 
+  const isHome = currentPath === '/';
+  const sectionHref = (hash: string, existsOnSubpage = false) =>
+    isHome || existsOnSubpage ? hash : `/${hash}`;
+
   const navItems = [
-    { href: '#downloader', label: t.nav.downloader },
-    { href: '#how-it-works', label: t.nav.howItWorks },
-    { href: '#features', label: t.nav.features },
-    { href: '#platforms', label: t.nav.platforms },
-    { href: '#faq', label: t.nav.faq },
-    { href: '#legal', label: t.nav.legal },
-    { href: '#contact', label: t.nav.contact },
+    { href: sectionHref('#downloader', true), hash: '#downloader', onSubpage: true, label: t.nav.downloader },
+    { href: sectionHref('#how-it-works', true), hash: '#how-it-works', onSubpage: true, label: t.nav.howItWorks },
+    { href: sectionHref('#features', false), hash: '#features', onSubpage: false, label: t.nav.features },
+    { href: sectionHref('#platforms', false), hash: '#platforms', onSubpage: false, label: t.nav.platforms },
+    { href: sectionHref('#faq', true), hash: '#faq', onSubpage: true, label: t.nav.faq },
+    { href: sectionHref('#legal', false), hash: '#legal', onSubpage: false, label: t.nav.legal },
+    { href: sectionHref('#contact', false), hash: '#contact', onSubpage: false, label: t.nav.contact },
   ];
 
   const desktopNavItems = navItems.slice(1, 6);
+
+  const handleRouteLink = (
+    event: React.MouseEvent<HTMLAnchorElement>,
+    path: PageRoutePath,
+    hash?: string
+  ) => {
+    if (
+      !onNavigate ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey ||
+      event.button !== 0
+    ) {
+      return;
+    }
+    event.preventDefault();
+    setMenuOpen(false);
+    onNavigate(path, hash);
+  };
 
   return (
     <>
@@ -56,7 +85,8 @@ export function Header({
         <div className="mx-auto flex h-full max-w-6xl items-center justify-between gap-4 sm:gap-8 px-4 sm:px-6">
           {/* Left: Custom Logo + Brand Name */}
           <a
-            href="#downloader"
+            href="/"
+            onClick={(e) => handleRouteLink(e, '/')}
             className="flex shrink-0 items-center gap-2.5 whitespace-nowrap rounded-xl text-base sm:text-lg font-extrabold tracking-tight text-slate-900 transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED]"
           >
             <BrandMark className="h-8 w-8 shrink-0" />
@@ -70,8 +100,13 @@ export function Header({
           >
             {desktopNavItems.map((item) => (
               <a
-                key={item.href}
+                key={item.hash}
                 href={item.href}
+                onClick={(e) => {
+                  if (!isHome && !item.onSubpage) {
+                    handleRouteLink(e, '/', item.hash);
+                  }
+                }}
                 className="whitespace-nowrap shrink-0 transition-colors hover:text-[#7C3AED]"
               >
                 {item.label}
@@ -145,20 +180,53 @@ export function Header({
             </button>
           </div>
 
-          <nav className="flex-1 overflow-y-auto px-4 py-5" aria-label="Slide-in navigation">
+          <nav className="flex-1 overflow-y-auto px-4 py-5 space-y-5" aria-label="Slide-in navigation">
             <ul className="space-y-1">
               {navItems.map((item) => (
-                <li key={item.href}>
+                <li key={item.hash}>
                   <a
                     href={item.href}
-                    onClick={() => setMenuOpen(false)}
-                    className="flex min-h-[46px] items-center rounded-xl px-3.5 text-sm font-semibold text-slate-700 transition-colors hover:bg-purple-50 hover:text-[#7C3AED]"
+                    onClick={(e) => {
+                      if (!isHome && !item.onSubpage) {
+                        handleRouteLink(e, '/', item.hash);
+                      } else {
+                        setMenuOpen(false);
+                      }
+                    }}
+                    className="flex min-h-[44px] items-center rounded-xl px-3.5 text-sm font-semibold text-slate-700 transition-colors hover:bg-purple-50 hover:text-[#7C3AED]"
                   >
                     {item.label}
                   </a>
                 </li>
               ))}
             </ul>
+
+            <div className="border-t border-slate-100 pt-4">
+              <p className="px-3.5 pb-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                {t.nav.platforms}
+              </p>
+              <ul className="space-y-1">
+                {SEO_PAGES.map((page) => {
+                  const isActive = currentPath === page.path;
+                  return (
+                    <li key={page.path}>
+                      <a
+                        href={page.path}
+                        onClick={(e) => handleRouteLink(e, page.path)}
+                        aria-current={isActive ? 'page' : undefined}
+                        className={`flex min-h-[42px] items-center rounded-xl px-3.5 text-sm font-semibold transition-colors ${
+                          isActive
+                            ? 'bg-purple-50 text-[#7C3AED]'
+                            : 'text-slate-700 hover:bg-purple-50 hover:text-[#7C3AED]'
+                        }`}
+                      >
+                        {page.breadcrumbLabel}
+                      </a>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
           </nav>
 
           <div className="space-y-3 border-t border-slate-200/80 p-5">

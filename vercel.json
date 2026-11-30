@@ -3,6 +3,8 @@
   "framework": "vite",
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
+  "cleanUrls": true,
+  "trailingSlash": false,
   "headers": [
     {
       "source": "/sitemap.xml",
@@ -41,7 +43,19 @@
       "destination": "https://dexora-in.onrender.com/api/:path*"
     },
     {
-      "source": "/((?!api/|assets/|sitemap\\.xml$|robots\\.txt$|manifest\\.webmanifest$).*)",
+      "source": "/youtube-video-downloader",
+      "destination": "/youtube-video-downloader.html"
+    },
+    {
+      "source": "/instagram-reels-downloader",
+      "destination": "/instagram-reels-downloader.html"
+    },
+    {
+      "source": "/facebook-video-downloader",
+      "destination": "/facebook-video-downloader.html"
+    },
+    {
+      "source": "/((?!api/|assets/|sitemap\\.xml$|robots\\.txt$|manifest\\.webmanifest$|youtube-video-downloader(?:\\.html)?$|instagram-reels-downloader(?:\\.html)?$|facebook-video-downloader(?:\\.html)?$).*)",
       "destination": "/index.html"
     }
   ]

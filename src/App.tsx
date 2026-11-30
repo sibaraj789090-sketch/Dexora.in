@@ -12,12 +12,22 @@ import {
   BrandMark,
   FacebookIcon,
   InstagramIcon,
+  PlatformIcon,
   YouTubeIcon,
 } from './components/PlatformIcons';
+import { PlatformLandingContent } from './components/PlatformLandingContent';
 import { SupportedPlatformsSection } from './components/SupportedPlatformsSection';
 import { UrlInputCard } from './components/UrlInputCard';
 import { VideoResultCard } from './components/VideoResultCard';
 import { resolveLocalizedError, TRANSLATIONS } from './i18n/translations';
+import {
+  buildPageJsonLd,
+  getSeoPageByPath,
+  normalizeRoutePath,
+  PLATFORM_LANDING_CONTENT,
+  PLATFORM_TO_PATH,
+  type PageRoutePath,
+} from './seo/pages';
 import {
   analyzeVideoUrl,
   ApiRequestError,
@@ -37,6 +47,9 @@ interface BeforeInstallPromptEvent extends Event {
 }
 
 export default function App() {
+  const [currentPath, setCurrentPath] = useState<PageRoutePath>(() =>
+    typeof window !== 'undefined' ? normalizeRoutePath(window.location.pathname) : '/'
+  );
   const [lang, setLang] = useState<Language>('en');
   const [url, setUrl] = useState('');
   const [isAnalyzing, setIsAnalyzing] = useState(false);
@@ -114,19 +127,85 @@ export default function App() {
       setShowMobilePromo(window.scrollY > 560);
     };
 
+    const handlePopState = () => {
+      setCurrentPath(normalizeRoutePath(window.location.pathname));
+    };
+
     window.addEventListener('beforeinstallprompt', handleBeforeInstall);
     window.addEventListener('appinstalled', handleAppInstalled);
     window.addEventListener('scroll', handleScroll, { passive: true });
+    window.addEventListener('popstate', handlePopState);
 
     return () => {
       window.removeEventListener('beforeinstallprompt', handleBeforeInstall);
       window.removeEventListener('appinstalled', handleAppInstalled);
       window.removeEventListener('scroll', handleScroll);
+      window.removeEventListener('popstate', handlePopState);
       stopPolling();
       analyzeAbortRef.current?.abort();
       wakeController.abort();
     };
   }, [stopPolling]);
+
+  // Keep <title>, meta description, canonical, OpenGraph, Twitter, and JSON-LD synced on route navigation
+  useEffect(() => {
+    const seoPage = getSeoPageByPath(currentPath);
+    document.title = seoPage.title;
+
+    const upsertMeta = (attr: 'name' | 'property', key: string, value: string) => {
+      let tag = document.head.querySelector(`meta[${attr}="${key}"]`) as HTMLMetaElement | null;
+      if (!tag) {
+        tag = document.createElement('meta');
+        tag.setAttribute(attr, key);
+        document.head.appendChild(tag);
+      }
+      tag.setAttribute('content', value);
+    };
+
+    upsertMeta('name', 'description', seoPage.description);
+    upsertMeta('property', 'og:title', seoPage.title);
+    upsertMeta('property', 'og:description', seoPage.description);
+    upsertMeta('property', 'og:url', seoPage.canonicalUrl);
+    upsertMeta('name', 'twitter:title', seoPage.title);
+    upsertMeta('name', 'twitter:description', seoPage.description);
+
+    let canonical = document.head.querySelector('link[rel="canonical"]') as HTMLLinkElement | null;
+    if (!canonical) {
+      canonical = document.createElement('link');
+      canonical.setAttribute('rel', 'canonical');
+      document.head.appendChild(canonical);
+    }
+    canonical.setAttribute('href', seoPage.canonicalUrl);
+
+    let ldScript = document.getElementById('daxora-jsonld') as HTMLScriptElement | null;
+    if (!ldScript) {
+      ldScript = document.createElement('script');
+      ldScript.id = 'daxora-jsonld';
+      ldScript.type = 'application/ld+json';
+      document.head.appendChild(ldScript);
+    }
+    ldScript.textContent = JSON.stringify(buildPageJsonLd(seoPage));
+  }, [currentPath]);
+
+  const navigateTo = useCallback((targetPath: PageRoutePath, hash?: string) => {
+    const normalized = normalizeRoutePath(targetPath);
+    const nextUrl = hash ? `${normalized}${hash}` : normalized;
+    if (window.location.pathname + window.location.hash !== nextUrl) {
+      window.history.pushState({}, '', nextUrl);
+    }
+    setCurrentPath(normalized);
+
+    if (hash) {
+      window.requestAnimationFrame(() => {
+        const el = document.getElementById(hash.replace(/^#/, ''));
+        if (el) {
+          el.scrollIntoView({ behavior: 'smooth' });
+        }
+      });
+    } else {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }, []);
 
   const handleInstallClick = async () => {
     if (deferredInstallPrompt) {
@@ -327,13 +406,29 @@ export default function App() {
     setDownloadError(null);
   };
 
+  const activeSeoPage = getSeoPageByPath(currentPath);
+  const activePlatform = activeSeoPage.platform;
+  const activePlatformContent = activePlatform ? PLATFORM_LANDING_CONTENT[activePlatform][lang] : null;
   const showPromoBar = showMobilePromo && !promoDismissed && !isInstalled && !videoInfo;
+
+  const handlePlatformChipNav = (
+    event: React.MouseEvent<HTMLAnchorElement>,
+    path: PageRoutePath
+  ) => {
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) {
+      return;
+    }
+    event.preventDefault();
+    navigateTo(path);
+  };
 
   return (
     <div className="min-h-screen bg-[#F8F9FC] text-slate-900 overflow-x-clip">
       <Header
         t={t}
         lang={lang}
+        currentPath={currentPath}
+        onNavigate={navigateTo}
         onToggleLanguage={handleToggleLanguage}
         onInstallClick={() => void handleInstallClick()}
       />
@@ -350,39 +445,87 @@ export default function App() {
 
         <div className="relative mx-auto max-w-4xl space-y-7 px-4 sm:px-6">
           <div className="mx-auto max-w-2xl space-y-4 text-center">
-            {/* Small Platform Icons Row */}
-            <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2 text-xs sm:text-sm font-semibold text-slate-700">
-              <span className="inline-flex items-center gap-1.5">
-                <YouTubeIcon className="h-4 w-4 shrink-0" />
-                <span>YouTube</span>
-              </span>
-              <span aria-hidden="true" className="text-slate-300">
-                ·
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <InstagramIcon className="h-4 w-4 shrink-0" />
-                <span>Instagram</span>
-              </span>
-              <span aria-hidden="true" className="text-slate-300">
-                ·
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <FacebookIcon className="h-4 w-4 shrink-0" />
-                <span>Facebook</span>
-              </span>
-            </div>
+            {activePlatform && activePlatformContent ? (
+              <>
+                <nav
+                  aria-label="Breadcrumb"
+                  className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-xs font-semibold text-slate-500"
+                >
+                  <a
+                    href="/"
+                    onClick={(e) => handlePlatformChipNav(e, '/')}
+                    className="transition-colors hover:text-[#7C3AED]"
+                  >
+                    Home
+                  </a>
+                  <span aria-hidden="true">/</span>
+                  <span className="inline-flex items-center gap-1.5 text-slate-800">
+                    <PlatformIcon platform={activePlatform} className="h-3.5 w-3.5 shrink-0" />
+                    <span>{activePlatformContent.eyebrow}</span>
+                  </span>
+                </nav>
 
-            <h1 className="text-3xl sm:text-4xl lg:text-5xl font-extrabold tracking-tight text-slate-900 leading-[1.12]">
-              {t.hero.title}
-            </h1>
+                <h1 className="text-3xl sm:text-4xl lg:text-5xl font-extrabold tracking-tight text-slate-900 leading-[1.12]">
+                  {activePlatformContent.h1}
+                </h1>
 
-            <p className="mx-auto max-w-xl text-sm sm:text-base lg:text-lg leading-relaxed text-slate-600">
-              {t.hero.subtitle}
-            </p>
+                <p className="mx-auto max-w-xl text-sm sm:text-base lg:text-lg leading-relaxed text-slate-600">
+                  {activePlatformContent.subtitle}
+                </p>
 
-            <p className="text-xs sm:text-sm font-semibold text-[#7C3AED]">
-              {t.hero.supporting}
-            </p>
+                <p className="text-xs sm:text-sm font-semibold text-[#7C3AED]">
+                  {activePlatformContent.supporting}
+                </p>
+              </>
+            ) : (
+              <>
+                {/* Small Platform Icons Row (with crawlable links to dedicated platform pages) */}
+                <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2 text-xs sm:text-sm font-semibold text-slate-700">
+                  <a
+                    href={PLATFORM_TO_PATH.youtube}
+                    onClick={(e) => handlePlatformChipNav(e, PLATFORM_TO_PATH.youtube)}
+                    className="inline-flex items-center gap-1.5 transition-colors hover:text-[#7C3AED]"
+                  >
+                    <YouTubeIcon className="h-4 w-4 shrink-0" />
+                    <span>YouTube</span>
+                  </a>
+                  <span aria-hidden="true" className="text-slate-300">
+                    ·
+                  </span>
+                  <a
+                    href={PLATFORM_TO_PATH.instagram}
+                    onClick={(e) => handlePlatformChipNav(e, PLATFORM_TO_PATH.instagram)}
+                    className="inline-flex items-center gap-1.5 transition-colors hover:text-[#7C3AED]"
+                  >
+                    <InstagramIcon className="h-4 w-4 shrink-0" />
+                    <span>Instagram</span>
+                  </a>
+                  <span aria-hidden="true" className="text-slate-300">
+                    ·
+                  </span>
+                  <a
+                    href={PLATFORM_TO_PATH.facebook}
+                    onClick={(e) => handlePlatformChipNav(e, PLATFORM_TO_PATH.facebook)}
+                    className="inline-flex items-center gap-1.5 transition-colors hover:text-[#7C3AED]"
+                  >
+                    <FacebookIcon className="h-4 w-4 shrink-0" />
+                    <span>Facebook</span>
+                  </a>
+                </div>
+
+                <h1 className="text-3xl sm:text-4xl lg:text-5xl font-extrabold tracking-tight text-slate-900 leading-[1.12]">
+                  {t.hero.title}
+                </h1>
+
+                <p className="mx-auto max-w-xl text-sm sm:text-base lg:text-lg leading-relaxed text-slate-600">
+                  {t.hero.subtitle}
+                </p>
+
+                <p className="text-xs sm:text-sm font-semibold text-[#7C3AED]">
+                  {t.hero.supporting}
+                </p>
+              </>
+            )}
           </div>
 
           <div className="mx-auto max-w-3xl space-y-6">
@@ -393,6 +536,7 @@ export default function App() {
               isAnalyzing={isAnalyzing}
               errorMessage={analyzeError}
               clipboardHint={clipboardHint}
+              placeholderOverride={activePlatformContent?.inputPlaceholder}
               onUrlChange={handleUrlChange}
               onPaste={handlePaste}
               onAnalyze={handleAnalyze}
@@ -431,14 +575,30 @@ export default function App() {
           showPromoBar ? 'pb-28 md:pb-20' : 'pb-20'
         }`}
       >
-        <HowItWorksSection t={t} />
-        <FeaturesSection t={t} />
-        <SupportedPlatformsSection t={t} />
-        <FaqSection t={t} />
-        <LegalAndContactSection t={t} />
+        {activePlatform ? (
+          <PlatformLandingContent
+            platform={activePlatform}
+            lang={lang}
+            onNavigate={(path) => navigateTo(path)}
+          />
+        ) : (
+          <>
+            <HowItWorksSection t={t} />
+            <FeaturesSection t={t} />
+            <SupportedPlatformsSection t={t} onNavigate={(path) => navigateTo(path)} />
+            <FaqSection t={t} />
+            <LegalAndContactSection t={t} />
+          </>
+        )}
       </main>
 
-      <Footer t={t} lang={lang} onToggleLanguage={handleToggleLanguage} />
+      <Footer
+        t={t}
+        lang={lang}
+        currentPath={currentPath}
+        onNavigate={navigateTo}
+        onToggleLanguage={handleToggleLanguage}
+      />
 
       {/* Compact Non-Blocking Mobile Install Bar (Appears only after scrolling past hero) */}
       {showPromoBar && (

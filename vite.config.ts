@@ -3,6 +3,8 @@ import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
+import {applySeoToHtml} from './src/seo/html.ts';
+import {SEO_PAGES, buildSitemapXml} from './src/seo/pages.ts';
 
 export default defineConfig(() => {
   return {
@@ -24,6 +26,43 @@ export default defineConfig(() => {
           const distAssets = path.resolve(distDir, 'src/assets');
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
+          }
+        },
+      },
+      // Automatically generates sitemap.xml and per-route SEO HTML files so every
+      // public page returns HTTP 200 with unique title, meta description, canonical,
+      // OpenGraph tags, and JSON-LD structured data for search engine crawlers.
+      {
+        name: 'generate-seo-pages-and-sitemap',
+        apply: 'build',
+        closeBundle(error?: Error): void {
+          if (error) {
+            return;
+          }
+          const distDir = path.resolve(__dirname, 'dist');
+          const publicDir = path.resolve(__dirname, 'public');
+          const indexPath = path.join(distDir, 'index.html');
+
+          const sitemapXml = buildSitemapXml();
+          if (fs.existsSync(distDir)) {
+            fs.writeFileSync(path.join(distDir, 'sitemap.xml'), sitemapXml, 'utf-8');
+          }
+          if (fs.existsSync(publicDir)) {
+            fs.writeFileSync(path.join(publicDir, 'sitemap.xml'), sitemapXml, 'utf-8');
+          }
+
+          if (!fs.existsSync(indexPath)) {
+            return;
+          }
+
+          const baseHtml = fs.readFileSync(indexPath, 'utf-8');
+          for (const page of SEO_PAGES) {
+            const pageHtml = applySeoToHtml(baseHtml, page);
+            const targetFile =
+              page.path === '/'
+                ? indexPath
+                : path.join(distDir, `${page.path.slice(1)}.html`);
+            fs.writeFileSync(targetFile, pageHtml, 'utf-8');
           }
         },
       },

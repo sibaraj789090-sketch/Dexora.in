@@ -15,6 +15,7 @@ interface UrlInputCardProps {
   onPaste: () => void;
   onAnalyze: () => void;
   onClear: () => void;
+  placeholderOverride?: string;
 }
 
 export function UrlInputCard({
@@ -28,6 +29,7 @@ export function UrlInputCard({
   onPaste,
   onAnalyze,
   onClear,
+  placeholderOverride,
 }: UrlInputCardProps) {
   const hasText = url.trim().length > 0;
   const detectedName = detectedPlatform ? t.platforms.items[detectedPlatform].name : null;
@@ -103,7 +105,7 @@ export function UrlInputCard({
             value={url}
             onChange={(e) => onUrlChange(e.target.value)}
             onKeyDown={handleInputKeyDown}
-            placeholder={t.input.placeholder}
+            placeholder={placeholderOverride || t.input.placeholder}
             disabled={isAnalyzing}
             aria-invalid={Boolean(errorMessage)}
             aria-describedby={errorMessage ? 'url-error-message' : 'url-helper-hint'}

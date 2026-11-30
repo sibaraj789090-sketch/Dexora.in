@@ -1,9 +1,12 @@
+import { ArrowRight } from 'lucide-react';
 import type { SupportedPlatform } from '../types/video';
 import type { TranslationStrings } from '../i18n/translations';
+import { PLATFORM_TO_PATH, SEO_PAGES, type PageRoutePath } from '../seo/pages';
 import { PlatformIcon } from './PlatformIcons';
 
 interface SupportedPlatformsSectionProps {
   t: TranslationStrings;
+  onNavigate?: (path: PageRoutePath) => void;
 }
 
 const PLATFORM_ORDER: SupportedPlatform[] = ['youtube', 'instagram', 'facebook'];
@@ -14,7 +17,7 @@ const PLATFORM_TINT: Record<SupportedPlatform, string> = {
   facebook: 'bg-blue-50 border-blue-100',
 };
 
-export function SupportedPlatformsSection({ t }: SupportedPlatformsSectionProps) {
+export function SupportedPlatformsSection({ t, onNavigate }: SupportedPlatformsSectionProps) {
   return (
     <section id="platforms" className="scroll-mt-24 space-y-8">
       <div className="mx-auto max-w-2xl space-y-2.5 text-center">
@@ -29,6 +32,8 @@ export function SupportedPlatformsSection({ t }: SupportedPlatformsSectionProps)
       <div className="grid grid-cols-1 gap-4 sm:gap-5 md:grid-cols-3">
         {PLATFORM_ORDER.map((platform) => {
           const item = t.platforms.items[platform];
+          const path = PLATFORM_TO_PATH[platform];
+          const pageMeta = SEO_PAGES.find((p) => p.path === path)!;
           return (
             <div
               key={platform}
@@ -47,9 +52,30 @@ export function SupportedPlatformsSection({ t }: SupportedPlatformsSectionProps)
                 <p className="text-sm leading-relaxed text-slate-600">{item.detail}</p>
               </div>
 
-              <p className="truncate border-t border-slate-100 pt-3.5 font-mono text-xs text-slate-500">
-                {item.example}
-              </p>
+              <div className="space-y-2.5 border-t border-slate-100 pt-3.5">
+                <p className="truncate font-mono text-xs text-slate-500">{item.example}</p>
+                <a
+                  href={path}
+                  onClick={(event) => {
+                    if (
+                      !onNavigate ||
+                      event.metaKey ||
+                      event.ctrlKey ||
+                      event.shiftKey ||
+                      event.altKey ||
+                      event.button !== 0
+                    ) {
+                      return;
+                    }
+                    event.preventDefault();
+                    onNavigate(path);
+                  }}
+                  className="inline-flex items-center gap-1.5 text-xs font-bold text-[#7C3AED] transition-colors hover:text-[#5B21B6]"
+                >
+                  <span>{pageMeta.breadcrumbLabel}</span>
+                  <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                </a>
+              </div>
             </div>
           );
         })}

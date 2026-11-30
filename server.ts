@@ -4,6 +4,8 @@ import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
+import { applySeoToHtml } from './src/seo/html.ts';
+import { SEO_PAGES, buildSitemapXml, getSeoPageByPath } from './src/seo/pages.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -194,13 +196,13 @@ async function createServer() {
 
   app.get('/sitemap.xml', (_req, res) => {
     const sitemapPath = path.join(staticSeoRoot, 'sitemap.xml');
-    if (!fs.existsSync(sitemapPath)) {
-      res.status(404).type('text/plain').send('Not Found');
-      return;
-    }
     res.setHeader('Content-Type', 'application/xml; charset=utf-8');
     res.setHeader('Cache-Control', 'public, max-age=3600');
-    res.sendFile(sitemapPath);
+    if (IS_PROD && fs.existsSync(sitemapPath)) {
+      res.sendFile(sitemapPath);
+      return;
+    }
+    res.status(200).send(buildSitemapXml());
   });
 
   app.get('/robots.txt', (_req, res) => {
@@ -214,16 +216,44 @@ async function createServer() {
     res.sendFile(robotsPath);
   });
 
+  const seoRoutePaths = SEO_PAGES.map((page) => page.path);
+
   if (!IS_PROD) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
     });
+
+    app.get(seoRoutePaths, async (req, res, next) => {
+      try {
+        const indexPath = path.resolve(__dirname, 'index.html');
+        const rawHtml = fs.readFileSync(indexPath, 'utf-8');
+        const page = getSeoPageByPath(req.path);
+        const transformed = await vite.transformIndexHtml(req.originalUrl, rawHtml);
+        const seoHtml = applySeoToHtml(transformed, page);
+        res.status(200).setHeader('Content-Type', 'text/html; charset=utf-8').send(seoHtml);
+      } catch (err) {
+        next(err);
+      }
+    });
+
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(__dirname, 'dist');
     app.use(express.static(distDir));
+    app.get(seoRoutePaths, (req, res) => {
+      const page = getSeoPageByPath(req.path);
+      const htmlFile =
+        page.path === '/'
+          ? path.join(distDir, 'index.html')
+          : path.join(distDir, `${page.path.slice(1)}.html`);
+      if (fs.existsSync(htmlFile)) {
+        res.status(200).sendFile(htmlFile);
+        return;
+      }
+      res.status(200).sendFile(path.join(distDir, 'index.html'));
+    });
     app.get('*', (_req, res) => {
       res.sendFile(path.join(distDir, 'index.html'));
     });
