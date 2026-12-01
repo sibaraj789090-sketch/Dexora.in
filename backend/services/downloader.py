@@ -1,5 +1,6 @@
 """yt-dlp integration for safe video analysis and progressive download jobs."""
 
+import base64
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
 from dataclasses import dataclass, field
 from io import BytesIO
@@ -9,6 +10,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 import threading
 import time
 from typing import Any
@@ -1281,6 +1283,74 @@ class VideoDownloaderService:
                 if job.status in ("queued", "downloading", "merging")
             }
 
+    _cookie_cache: dict[str, str | None] = {}
+    _cookie_lock = threading.Lock()
+
+    @classmethod
+    def _resolve_cookiefile(cls, platform: str | None) -> str | None:
+        """Resolve a platform-scoped Netscape cookies file path (or materialize a base64 env var to 0600 file)."""
+        cache_key = platform or "_default"
+        with cls._cookie_lock:
+            if cache_key in cls._cookie_cache:
+                cached = cls._cookie_cache[cache_key]
+                if not cached or os.path.isfile(cached):
+                    return cached
+
+            file_candidates: list[str] = []
+            b64_candidates: list[tuple[str, str]] = []
+            if platform == "instagram":
+                if Config.YTDLP_INSTAGRAM_COOKIES_FILE:
+                    file_candidates.append(Config.YTDLP_INSTAGRAM_COOKIES_FILE)
+                if Config.YTDLP_INSTAGRAM_COOKIES_B64:
+                    b64_candidates.append(("instagram", Config.YTDLP_INSTAGRAM_COOKIES_B64))
+            elif platform == "youtube":
+                if Config.YTDLP_YOUTUBE_COOKIES_FILE:
+                    file_candidates.append(Config.YTDLP_YOUTUBE_COOKIES_FILE)
+                if Config.YTDLP_YOUTUBE_COOKIES_B64:
+                    b64_candidates.append(("youtube", Config.YTDLP_YOUTUBE_COOKIES_B64))
+
+            if Config.YTDLP_COOKIES_FILE:
+                file_candidates.append(Config.YTDLP_COOKIES_FILE)
+            if Config.YTDLP_COOKIES_B64:
+                b64_candidates.append(("default", Config.YTDLP_COOKIES_B64))
+
+            for path in file_candidates:
+                if os.path.isfile(path):
+                    cls._cookie_cache[cache_key] = path
+                    return path
+
+            for label, b64_raw in b64_candidates:
+                try:
+                    decoded = base64.b64decode(b64_raw, validate=True)
+                    if not decoded or len(decoded) > 512 * 1024:
+                        logger.warning("Ignoring invalid or oversized %s base64 cookie payload", label)
+                        continue
+                    cookie_dir = os.path.join(tempfile.gettempdir(), "daxora_runtime_cookies")
+                    os.makedirs(cookie_dir, mode=0o700, exist_ok=True)
+                    os.chmod(cookie_dir, 0o700)
+                    cookie_path = os.path.join(cookie_dir, f"{label}_cookies.txt")
+                    fd = os.open(cookie_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                    with os.fdopen(fd, "wb") as handle:
+                        handle.write(decoded)
+                    cls._cookie_cache[cache_key] = cookie_path
+                    return cookie_path
+                except Exception as exc:
+                    logger.warning("Failed to materialize %s base64 cookies: %s", label, type(exc).__name__)
+
+            cls._cookie_cache[cache_key] = None
+            return None
+
+    @staticmethod
+    def _validated_proxy(platform: str | None) -> str | None:
+        proxy_raw = Config.proxy_for_platform(platform)
+        if not proxy_raw:
+            return None
+        parsed = urlparse(proxy_raw)
+        if parsed.scheme.lower() not in ("http", "https", "socks5", "socks5h") or not parsed.hostname:
+            logger.warning("Ignoring malformed yt-dlp proxy URL for platform=%s", platform or "default")
+            return None
+        return proxy_raw
+
     def _base_ydl_opts(self, ydl_logger: _CapturingLogger, platform: str | None = None) -> dict[str, Any]:
         opts: dict[str, Any] = {
             "quiet": True,
@@ -1302,8 +1372,16 @@ class VideoDownloaderService:
         ff_bin = ffmpeg_path()
         if ff_bin:
             opts["ffmpeg_location"] = os.path.dirname(ff_bin)
-        if Config.YTDLP_COOKIES_FILE and os.path.isfile(Config.YTDLP_COOKIES_FILE):
-            opts["cookiefile"] = Config.YTDLP_COOKIES_FILE
+        cookiefile = self._resolve_cookiefile(platform)
+        if cookiefile:
+            opts["cookiefile"] = cookiefile
+        proxy_url = self._validated_proxy(platform)
+        if proxy_url:
+            opts["proxy"] = proxy_url
+        if platform == "instagram":
+            opts["http_headers"] = {
+                "Accept-Language": "en-IN,en-US;q=0.9,en;q=0.8",
+            }
         if platform == "youtube":
             yt_args: dict[str, list[str]] = {}
             if Config.YTDLP_YOUTUBE_PLAYER_CLIENTS:
@@ -1703,7 +1781,7 @@ class VideoDownloaderService:
 
                     audio_dir = self.temp_manager.ensure_confined_path(os.path.join(job_dir, "audio_track"))
                     os.makedirs(audio_dir, mode=0o700, exist_ok=True)
-                    audio_opts = self._base_ydl_opts(ydl_logger)
+                    audio_opts = self._base_ydl_opts(ydl_logger, platform=job.platform)
                     audio_opts.update(
                         {
                             "format": str(fallback_audio_id),
@@ -1756,7 +1834,7 @@ class VideoDownloaderService:
                             if probe["has_audio"]:
                                 break
                             try:
-                                alt_opts = self._base_ydl_opts(ydl_logger)
+                                alt_opts = self._base_ydl_opts(ydl_logger, platform="instagram")
                                 alt_opts["skip_download"] = True
                                 alt_opts["socket_timeout"] = min(Config.SOCKET_TIMEOUT_SECONDS, 10)
                                 with alt_cls(alt_opts) as alt_ydl:
@@ -1803,7 +1881,7 @@ class VideoDownloaderService:
                                         os.path.join(job_dir, f"alt_audio_{mode_name}")
                                     )
                                     os.makedirs(alt_audio_dir, mode=0o700, exist_ok=True)
-                                    alt_dl_opts = self._base_ydl_opts(ydl_logger)
+                                    alt_dl_opts = self._base_ydl_opts(ydl_logger, platform="instagram")
                                     alt_dl_opts.update(
                                         {
                                             "format": src_fid,
@@ -1868,7 +1946,7 @@ class VideoDownloaderService:
                                 os.path.join(job_dir, f"prog_fallback_{re.sub(r'[^a-zA-Z0-9_-]', '_', prog_fid)}")
                             )
                             os.makedirs(fallback_dir, mode=0o700, exist_ok=True)
-                            prog_opts = self._base_ydl_opts(ydl_logger)
+                            prog_opts = self._base_ydl_opts(ydl_logger, platform=job.platform)
                             prog_opts.update(
                                 {
                                     "format": prog_fid,

@@ -107,14 +107,51 @@ class Config:
     TEMP_FILE_TTL_SECONDS: int = _int_env("TEMP_FILE_TTL_SECONDS", 600)
     CLEANUP_INTERVAL_SECONDS: int = _int_env("CLEANUP_INTERVAL_SECONDS", 60)
 
-    # Optional server-side yt-dlp YouTube configuration (for cloud/datacenter IP bot challenges)
+    # Deployment region metadata (provided automatically by Render as RENDER_REGION, e.g. "singapore" or "oregon")
+    RENDER_REGION: str = os.environ.get("RENDER_REGION", "").strip().lower()
+
+    # Optional server-side yt-dlp proxy configuration (never exposed to clients or logs)
+    YTDLP_PROXY: str = os.environ.get("YTDLP_PROXY", "").strip()
+    YTDLP_INSTAGRAM_PROXY: str = os.environ.get("YTDLP_INSTAGRAM_PROXY", "").strip()
+    YTDLP_YOUTUBE_PROXY: str = os.environ.get("YTDLP_YOUTUBE_PROXY", "").strip()
+
+    # Optional server-side yt-dlp cookies configuration (file path or base64 env var for Render Free tier)
     YTDLP_COOKIES_FILE: str = os.environ.get("YTDLP_COOKIES_FILE", "").strip()
+    YTDLP_COOKIES_B64: str = os.environ.get("YTDLP_COOKIES_B64", "").strip()
+    YTDLP_INSTAGRAM_COOKIES_FILE: str = os.environ.get("YTDLP_INSTAGRAM_COOKIES_FILE", "").strip()
+    YTDLP_INSTAGRAM_COOKIES_B64: str = os.environ.get("YTDLP_INSTAGRAM_COOKIES_B64", "").strip()
+    YTDLP_YOUTUBE_COOKIES_FILE: str = os.environ.get("YTDLP_YOUTUBE_COOKIES_FILE", "").strip()
+    YTDLP_YOUTUBE_COOKIES_B64: str = os.environ.get("YTDLP_YOUTUBE_COOKIES_B64", "").strip()
+
     YTDLP_YOUTUBE_PLAYER_CLIENTS: tuple[str, ...] = tuple(
         c.strip()
         for c in os.environ.get("YTDLP_YOUTUBE_PLAYER_CLIENTS", "").split(",")
         if c.strip()
     )
     YTDLP_PO_TOKEN: str = os.environ.get("YTDLP_PO_TOKEN", "").strip()
+
+    @classmethod
+    def proxy_for_platform(cls, platform: str | None) -> str:
+        if platform == "instagram" and cls.YTDLP_INSTAGRAM_PROXY:
+            return cls.YTDLP_INSTAGRAM_PROXY
+        if platform == "youtube" and cls.YTDLP_YOUTUBE_PROXY:
+            return cls.YTDLP_YOUTUBE_PROXY
+        return cls.YTDLP_PROXY
+
+    @classmethod
+    def has_any_proxy(cls) -> bool:
+        return bool(cls.YTDLP_PROXY or cls.YTDLP_INSTAGRAM_PROXY or cls.YTDLP_YOUTUBE_PROXY)
+
+    @classmethod
+    def has_any_cookies(cls) -> bool:
+        return bool(
+            cls.YTDLP_COOKIES_FILE
+            or cls.YTDLP_COOKIES_B64
+            or cls.YTDLP_INSTAGRAM_COOKIES_FILE
+            or cls.YTDLP_INSTAGRAM_COOKIES_B64
+            or cls.YTDLP_YOUTUBE_COOKIES_FILE
+            or cls.YTDLP_YOUTUBE_COOKIES_B64
+        )
 
     # CORS origins (explicit allowlist + optional scoped regex; wildcards rejected)
     ALLOWED_ORIGINS: list[str | re.Pattern[str]] = _parse_origins()
