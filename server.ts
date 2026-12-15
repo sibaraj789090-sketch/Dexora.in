@@ -282,6 +282,16 @@ async function createServer() {
       }
       res.status(200).sendFile(path.join(distDir, 'index.html'));
     });
+    app.get(['/admin', '/admin/*'], (_req, res) => {
+      res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+      res.setHeader('Cache-Control', 'private, no-store');
+      const adminHtmlFile = path.join(distDir, 'admin.html');
+      if (fs.existsSync(adminHtmlFile)) {
+        res.status(200).sendFile(adminHtmlFile);
+        return;
+      }
+      res.status(200).sendFile(path.join(distDir, 'index.html'));
+    });
     app.get('*', (_req, res) => {
       res.sendFile(path.join(distDir, 'index.html'));
     });

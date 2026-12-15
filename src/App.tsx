@@ -65,7 +65,7 @@ interface BeforeInstallPromptEvent extends Event {
 
 function isAdminPathname(pathname: string): boolean {
   const cleaned = (pathname || '/').split(/[?#]/)[0].replace(/\/+$/, '') || '/';
-  return cleaned === '/admin' || cleaned.startsWith('/admin/');
+  return cleaned === '/admin' || cleaned === '/admin.html' || cleaned.startsWith('/admin/');
 }
 
 export default function App() {

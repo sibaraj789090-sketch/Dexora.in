@@ -31,6 +31,32 @@
           "value": "public, max-age=3600"
         }
       ]
+    },
+    {
+      "source": "/admin",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex, nofollow"
+        },
+        {
+          "key": "Cache-Control",
+          "value": "private, no-store"
+        }
+      ]
+    },
+    {
+      "source": "/admin/:path*",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex, nofollow"
+        },
+        {
+          "key": "Cache-Control",
+          "value": "private, no-store"
+        }
+      ]
     }
   ],
   "rewrites": [
@@ -41,6 +67,14 @@
     {
       "source": "/api/:path*",
       "destination": "https://dexora-in.onrender.com/api/:path*"
+    },
+    {
+      "source": "/admin",
+      "destination": "/admin.html"
+    },
+    {
+      "source": "/admin/:path*",
+      "destination": "/admin.html"
     },
     {
       "source": "/youtube-video-downloader",
@@ -79,7 +113,7 @@
       "destination": "/disclaimer.html"
     },
     {
-      "source": "/((?!api/|assets/|sitemap\\.xml$|robots\\.txt$|manifest\\.webmanifest$|favicon\\.svg$|og-image\\.jpg$|youtube-video-downloader(?:\\.html)?$|instagram-reels-downloader(?:\\.html)?$|facebook-video-downloader(?:\\.html)?$|about(?:\\.html)?$|privacy-policy(?:\\.html)?$|contact(?:\\.html)?$|terms-and-conditions(?:\\.html)?$|dmca(?:\\.html)?$|disclaimer(?:\\.html)?$).*)",
+      "source": "/((?!api/|assets/|sitemap\\.xml$|robots\\.txt$|manifest\\.webmanifest$|favicon\\.svg$|og-image\\.jpg$|admin(?:/|\\.html$|$)|youtube-video-downloader(?:\\.html)?$|instagram-reels-downloader(?:\\.html)?$|facebook-video-downloader(?:\\.html)?$|about(?:\\.html)?$|privacy-policy(?:\\.html)?$|contact(?:\\.html)?$|terms-and-conditions(?:\\.html)?$|dmca(?:\\.html)?$|disclaimer(?:\\.html)?$).*)",
       "destination": "/index.html"
     }
   ]

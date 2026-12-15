@@ -77,6 +77,22 @@ export default defineConfig(({mode}) => {
                 : path.join(distDir, `${page.path.slice(1)}.html`);
             fs.writeFileSync(targetFile, pageHtml, 'utf-8');
           }
+
+          // Generate a dedicated noindex entry file for /admin so Vercel cleanUrls
+          // and explicit rewrites always resolve /admin with HTTP 200 (never in sitemap.xml).
+          let adminHtml = baseHtml
+            .replace(/<title>[\s\S]*?<\/title>/i, '<title>Admin Dashboard — Daxora</title>')
+            .replace(
+              /<meta\s+name="robots"\s+content="[^"]*"\s*\/?>/i,
+              '<meta name="robots" content="noindex, nofollow" />'
+            );
+          if (!/<meta\s+name="robots"/i.test(adminHtml)) {
+            adminHtml = adminHtml.replace(
+              /<\/head>/i,
+              '    <meta name="robots" content="noindex, nofollow" />\n  </head>'
+            );
+          }
+          fs.writeFileSync(path.join(distDir, 'admin.html'), adminHtml, 'utf-8');
         },
       },
     ],
