@@ -17,6 +17,10 @@ interface HeaderProps {
   onNavigate?: (path: PageRoutePath, hash?: string) => void;
   onToggleLanguage: () => void;
   onInstallClick: () => void;
+  ownerPhotoUrl?: string | null;
+  ownerName?: string;
+  showOwnerPhoto?: boolean;
+  siteNameOverride?: string;
 }
 
 export function Header({
@@ -26,8 +30,20 @@ export function Header({
   onNavigate,
   onToggleLanguage,
   onInstallClick,
+  ownerPhotoUrl = null,
+  ownerName = '',
+  showOwnerPhoto = true,
+  siteNameOverride,
 }: HeaderProps) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const [avatarFailed, setAvatarFailed] = useState(false);
+
+  useEffect(() => {
+    setAvatarFailed(false);
+  }, [ownerPhotoUrl]);
+
+  const displayBrand = (siteNameOverride || '').trim() || t.brand;
+  const shouldRenderPhoto = Boolean(showOwnerPhoto && ownerPhotoUrl && !avatarFailed);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -89,16 +105,45 @@ export function Header({
     <>
       <header className="sticky top-0 z-40 h-16 border-b border-slate-200/80 bg-white/90 backdrop-blur-md">
         <div className="mx-auto flex h-full max-w-6xl items-center justify-between gap-4 sm:gap-8 px-4 sm:px-6">
-          {/* Left: Custom Logo + Brand Name */}
-          <a
-            href="/"
-            aria-label={`${t.brand} home`}
-            onClick={(e) => handleRouteLink(e, '/')}
-            className="flex shrink-0 items-center gap-2.5 whitespace-nowrap rounded-xl text-base sm:text-lg font-extrabold tracking-tight text-slate-900 transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED]"
-          >
-            <BrandMark className="h-8 w-8 shrink-0" />
-            <span className="font-display">{t.brand}</span>
-          </a>
+          {/* Left: Custom Logo + Brand Name + Owner Profile Photo */}
+          <div className="flex shrink-0 items-center gap-2.5 sm:gap-3">
+            <a
+              href="/"
+              aria-label={`${displayBrand} home`}
+              onClick={(e) => handleRouteLink(e, '/')}
+              className="flex shrink-0 items-center gap-2.5 whitespace-nowrap rounded-xl text-base sm:text-lg font-extrabold tracking-tight text-slate-900 transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED]"
+            >
+              <BrandMark className="h-8 w-8 shrink-0" />
+              <span className="font-display">{displayBrand}</span>
+            </a>
+
+            {shouldRenderPhoto && ownerPhotoUrl && (
+              <a
+                href="#connect-with-us"
+                title={ownerName ? `${ownerName} · ${displayBrand}` : `${displayBrand} Owner`}
+                aria-label={ownerName ? `${ownerName} profile` : `${displayBrand} owner profile`}
+                onClick={(e) => {
+                  if (!isHome) {
+                    handleRouteLink(e, '/', '#connect-with-us');
+                  }
+                }}
+                className="group relative flex h-9 w-9 sm:h-10 sm:w-10 shrink-0 items-center justify-center rounded-full bg-gradient-to-tr from-[#EC4899] via-[#9333EA] to-[#4F46E5] p-[2px] shadow-sm shadow-purple-500/20 transition-transform duration-150 hover:scale-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] focus-visible:ring-offset-2"
+              >
+                <span className="block h-full w-full overflow-hidden rounded-full bg-white ring-1 ring-white">
+                  <img
+                    src={ownerPhotoUrl}
+                    alt={ownerName ? `${ownerName} profile photo` : `${displayBrand} owner profile photo`}
+                    width={40}
+                    height={40}
+                    decoding="async"
+                    referrerPolicy="no-referrer"
+                    onError={() => setAvatarFailed(true)}
+                    className="h-full w-full object-cover"
+                  />
+                </span>
+              </a>
+            )}
+          </div>
 
           {/* Center: Clean Desktop Navigation Links */}
           <nav

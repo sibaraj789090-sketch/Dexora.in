@@ -28,6 +28,8 @@ interface InfoPageViewProps {
   lang: Language;
   onNavigate: (path: PageRoutePath) => void;
   onOpenCookieSettings: () => void;
+  contactEmailOverride?: string;
+  ownerNameOverride?: string;
 }
 
 const CONTACT_TOPICS = {
@@ -50,6 +52,8 @@ export function InfoPageView({
   lang,
   onNavigate,
   onOpenCookieSettings,
+  contactEmailOverride,
+  ownerNameOverride,
 }: InfoPageViewProps) {
   const content = INFO_PAGE_CONTENT[path][lang];
   const [selectedTopic, setSelectedTopic] = useState(0);
@@ -72,7 +76,10 @@ export function InfoPageView({
   };
 
   const otherInfoPages = INFO_PAGES.filter((page) => page.path !== path);
-  const activeEmail = path === '/dmca' ? DMCA_EMAIL : CONTACT_EMAIL;
+  const resolvedContactEmail = (contactEmailOverride || '').trim() || CONTACT_EMAIL;
+  const resolvedDmcaEmail = DMCA_EMAIL || resolvedContactEmail;
+  const activeEmail = path === '/dmca' ? resolvedDmcaEmail : resolvedContactEmail;
+  const resolvedOperatorName = (ownerNameOverride || '').trim() || OPERATOR_NAME;
   const topics = CONTACT_TOPICS[lang];
   const mailtoSubject = encodeURIComponent(`[Daxora] ${topics[selectedTopic] || topics[0]}`);
 
@@ -249,12 +256,12 @@ export function InfoPageView({
                 </p>
               )}
 
-              {(OPERATOR_NAME || BUSINESS_LOCATION) && (
+              {(resolvedOperatorName || BUSINESS_LOCATION) && (
                 <div className="flex flex-wrap gap-x-6 gap-y-2 border-t border-slate-200/80 pt-3 text-xs sm:text-sm text-slate-600">
-                  {OPERATOR_NAME && (
+                  {resolvedOperatorName && (
                     <span className="inline-flex items-center gap-1.5">
                       <Building2 className="h-4 w-4 text-slate-400" aria-hidden="true" />
-                      <span>{OPERATOR_NAME}</span>
+                      <span>{resolvedOperatorName}</span>
                     </span>
                   )}
                   {BUSINESS_LOCATION && (

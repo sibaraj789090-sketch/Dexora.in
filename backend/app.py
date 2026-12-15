@@ -13,7 +13,7 @@ BACKEND_DIR = os.path.dirname(os.path.abspath(__file__))
 if BACKEND_DIR not in sys.path:
     sys.path.insert(0, BACKEND_DIR)
 
-from flask import Flask, Response, g, jsonify, request, stream_with_context
+from flask import Flask, Response, g, jsonify, request, send_file, stream_with_context
 from flask_cors import CORS
 from werkzeug.middleware.proxy_fix import ProxyFix
 import yt_dlp
@@ -28,6 +28,7 @@ from services.downloader import (
     has_ffprobe,
 )
 from services.rate_limiter import RateLimiter
+from services.site_store import SiteStore, SiteStoreError
 from services.url_validator import (
     UrlValidationError,
     validate_format_id,
@@ -79,7 +80,8 @@ def _health_payload() -> dict:
 
 def create_app() -> Flask:
     app = Flask(__name__)
-    app.config["MAX_CONTENT_LENGTH"] = 16 * 1024  # JSON API payloads never exceed 16 KB
+    # Ceiling accommodates multipart owner profile photo uploads; non-upload routes are capped to 32 KB below.
+    app.config["MAX_CONTENT_LENGTH"] = Config.MAX_AVATAR_SIZE_BYTES + 256 * 1024
 
     # Trust 1 reverse-proxy hop (Render / Express local gateway) for client IP & scheme
     app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)  # type: ignore[method-assign]
@@ -91,8 +93,8 @@ def create_app() -> Flask:
             r"/health": {"origins": Config.ALLOWED_ORIGINS},
             r"/": {"origins": Config.ALLOWED_ORIGINS},
         },
-        methods=["GET", "POST", "DELETE", "OPTIONS"],
-        allow_headers=["Content-Type", "Accept"],
+        methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+        allow_headers=["Content-Type", "Accept", "Authorization"],
         expose_headers=["Content-Disposition", "Content-Length", "Retry-After", "X-Request-Id"],
         supports_credentials=False,
         max_age=600,
@@ -108,12 +110,24 @@ def create_app() -> Flask:
     downloader = VideoDownloaderService(temp_manager=temp_manager)
     temp_manager.start_background_cleaner(downloader.get_active_job_ids)
 
+    site_store = SiteStore(
+        data_dir=Config.PERSISTENT_DATA_DIR,
+        max_avatar_size_bytes=Config.MAX_AVATAR_SIZE_BYTES,
+        env_admin_username=Config.ADMIN_USERNAME,
+        env_admin_password=Config.ADMIN_PASSWORD,
+        session_ttl_seconds=Config.ADMIN_SESSION_TTL_SECONDS,
+    )
+
     analyze_limiter = RateLimiter(
         max_requests=Config.ANALYZE_RATE_LIMIT,
         window_seconds=Config.RATE_LIMIT_WINDOW_SECONDS,
     )
     download_limiter = RateLimiter(
         max_requests=Config.DOWNLOAD_RATE_LIMIT,
+        window_seconds=Config.RATE_LIMIT_WINDOW_SECONDS,
+    )
+    admin_auth_limiter = RateLimiter(
+        max_requests=Config.ADMIN_LOGIN_RATE_LIMIT,
         window_seconds=Config.RATE_LIMIT_WINDOW_SECONDS,
     )
 
@@ -133,10 +147,45 @@ def create_app() -> Flask:
         configured_origins_summary,
     )
 
+    def _extract_bearer_token() -> str | None:
+        auth_header = (request.headers.get("Authorization") or "").strip()
+        if not auth_header.lower().startswith("bearer "):
+            return None
+        token = auth_header[7:].strip()
+        return token or None
+
+    def _require_admin() -> tuple[str | None, tuple[Response, int] | None]:
+        token = _extract_bearer_token()
+        username = site_store.verify_session_token(token)
+        if not username:
+            return None, (
+                jsonify(
+                    {
+                        "code": "UNAUTHORIZED",
+                        "error": "Administrator authentication is required.",
+                    }
+                ),
+                401,
+            )
+        return username, None
+
     @app.before_request
-    def _track_request_start() -> None:
+    def _track_request_start():
         g.request_start = time.monotonic()
         g.request_id = uuid.uuid4().hex[:12]
+        # Keep non-upload endpoints tightly bounded to 32 KB
+        if request.path != "/api/admin/avatar" and request.content_length is not None:
+            if request.content_length > 32 * 1024:
+                return (
+                    jsonify(
+                        {
+                            "code": "PAYLOAD_TOO_LARGE",
+                            "error": "Request payload is too large.",
+                        }
+                    ),
+                    413,
+                )
+        return None
 
     @app.after_request
     def _security_headers_and_logging(response: Response) -> Response:
@@ -362,6 +411,217 @@ def create_app() -> Flask:
 
         downloader.cancel_or_cleanup_job(valid_id)
         return jsonify({"status": "cleaned"}), 200
+
+    # =========================================================================
+    # Public Site Profile, Social Links & Avatar Endpoints
+    # =========================================================================
+    @app.get("/api/site/public")
+    def get_public_site():
+        try:
+            return jsonify(site_store.get_public_site_config()), 200
+        except Exception:
+            logger.exception("Failed to read public site configuration")
+            return jsonify({"code": "SERVER_ERROR", "error": "Unable to load site configuration."}), 500
+
+    @app.get("/api/site/avatar")
+    def get_owner_avatar():
+        avatar = site_store.get_owner_avatar_file()
+        if not avatar:
+            return jsonify({"code": "NOT_FOUND", "error": "No owner profile photo is currently uploaded."}), 404
+        file_path, mime_type, _file_size, updated_at = avatar
+        response = send_file(file_path, mimetype=mime_type, conditional=True)
+        response.headers["Cache-Control"] = "public, max-age=300"
+        response.headers["Content-Disposition"] = "inline"
+        response.headers["ETag"] = f'"{updated_at}"'
+        return response
+
+    # =========================================================================
+    # Protected Admin Authentication & Management Endpoints
+    # =========================================================================
+    @app.get("/api/admin/auth/status")
+    def admin_auth_status():
+        token = _extract_bearer_token()
+        username = site_store.verify_session_token(token)
+        return (
+            jsonify(
+                {
+                    "configured": site_store.is_admin_configured(),
+                    "env_managed": site_store.is_env_admin_configured(),
+                    "authenticated": bool(username),
+                    "username": username if username else None,
+                }
+            ),
+            200,
+        )
+
+    @app.post("/api/admin/auth/setup")
+    def admin_auth_setup():
+        allowed, retry_after = admin_auth_limiter.check(_client_ip())
+        if not allowed:
+            resp = jsonify(
+                {
+                    "code": "RATE_LIMITED",
+                    "error": f"Too many attempts. Please wait {retry_after} seconds and try again.",
+                }
+            )
+            resp.status_code = 429
+            resp.headers["Retry-After"] = str(retry_after)
+            return resp
+
+        payload = request.get_json(silent=True)
+        if not isinstance(payload, dict):
+            return jsonify({"code": "INVALID_BODY", "error": "Invalid JSON request body."}), 400
+
+        try:
+            session = site_store.setup_initial_admin(
+                username=str(payload.get("username") or ""),
+                password=str(payload.get("password") or ""),
+            )
+            return jsonify(session), 201
+        except SiteStoreError as err:
+            return jsonify({"code": err.code, "error": err.message}), err.http_status
+        except Exception:
+            logger.exception("Unexpected error during admin setup")
+            return jsonify({"code": "SERVER_ERROR", "error": "Could not complete admin setup."}), 500
+
+    @app.post("/api/admin/auth/login")
+    def admin_auth_login():
+        allowed, retry_after = admin_auth_limiter.check(_client_ip())
+        if not allowed:
+            resp = jsonify(
+                {
+                    "code": "RATE_LIMITED",
+                    "error": f"Too many sign-in attempts. Please wait {retry_after} seconds and try again.",
+                }
+            )
+            resp.status_code = 429
+            resp.headers["Retry-After"] = str(retry_after)
+            return resp
+
+        payload = request.get_json(silent=True)
+        if not isinstance(payload, dict):
+            return jsonify({"code": "INVALID_BODY", "error": "Invalid JSON request body."}), 400
+
+        try:
+            session = site_store.authenticate_admin(
+                username=str(payload.get("username") or ""),
+                password=str(payload.get("password") or ""),
+            )
+            return jsonify(session), 200
+        except SiteStoreError as err:
+            return jsonify({"code": err.code, "error": err.message}), err.http_status
+        except Exception:
+            logger.exception("Unexpected error during admin login")
+            return jsonify({"code": "SERVER_ERROR", "error": "Unable to sign in right now."}), 500
+
+    @app.post("/api/admin/auth/logout")
+    def admin_auth_logout():
+        token = _extract_bearer_token()
+        site_store.revoke_session_token(token)
+        return jsonify({"status": "signed_out"}), 200
+
+    @app.post("/api/admin/auth/change-password")
+    def admin_change_password():
+        _username, err_resp = _require_admin()
+        if err_resp:
+            return err_resp
+
+        payload = request.get_json(silent=True)
+        if not isinstance(payload, dict):
+            return jsonify({"code": "INVALID_BODY", "error": "Invalid JSON request body."}), 400
+
+        try:
+            site_store.change_admin_password(
+                current_password=str(payload.get("current_password") or ""),
+                new_password=str(payload.get("new_password") or ""),
+                current_token=_extract_bearer_token(),
+            )
+            return jsonify({"status": "password_updated"}), 200
+        except SiteStoreError as err:
+            return jsonify({"code": err.code, "error": err.message}), err.http_status
+        except Exception:
+            logger.exception("Unexpected error changing admin password")
+            return jsonify({"code": "SERVER_ERROR", "error": "Could not update password."}), 500
+
+    @app.get("/api/admin/settings")
+    def admin_get_settings():
+        _username, err_resp = _require_admin()
+        if err_resp:
+            return err_resp
+        return jsonify(site_store.get_admin_site_config()), 200
+
+    @app.put("/api/admin/settings")
+    def admin_update_settings():
+        _username, err_resp = _require_admin()
+        if err_resp:
+            return err_resp
+
+        payload = request.get_json(silent=True)
+        if not isinstance(payload, dict):
+            return jsonify({"code": "INVALID_BODY", "error": "Invalid JSON request body."}), 400
+
+        try:
+            updated = site_store.update_settings(payload)
+            return jsonify(updated), 200
+        except SiteStoreError as err:
+            return jsonify({"code": err.code, "error": err.message}), err.http_status
+        except Exception:
+            logger.exception("Unexpected error updating site settings")
+            return jsonify({"code": "SERVER_ERROR", "error": "Could not save website settings."}), 500
+
+    @app.put("/api/admin/social-links")
+    def admin_update_social_links():
+        _username, err_resp = _require_admin()
+        if err_resp:
+            return err_resp
+
+        payload = request.get_json(silent=True)
+        if not isinstance(payload, dict) or "social_links" not in payload:
+            return jsonify({"code": "INVALID_BODY", "error": "Expected JSON object with social_links list."}), 400
+
+        try:
+            updated = site_store.update_social_links(payload["social_links"])
+            return jsonify(updated), 200
+        except SiteStoreError as err:
+            return jsonify({"code": err.code, "error": err.message}), err.http_status
+        except Exception:
+            logger.exception("Unexpected error updating social links")
+            return jsonify({"code": "SERVER_ERROR", "error": "Could not save social media links."}), 500
+
+    @app.post("/api/admin/avatar")
+    def admin_upload_avatar():
+        _username, err_resp = _require_admin()
+        if err_resp:
+            return err_resp
+
+        uploaded = request.files.get("file")
+        if uploaded is None:
+            return jsonify({"code": "MISSING_FILE", "error": "Please select an image file to upload."}), 400
+
+        try:
+            raw_bytes = uploaded.read(Config.MAX_AVATAR_SIZE_BYTES + 1)
+            updated = site_store.save_owner_avatar(raw_bytes)
+            return jsonify(updated), 200
+        except SiteStoreError as err:
+            return jsonify({"code": err.code, "error": err.message}), err.http_status
+        except Exception:
+            logger.exception("Unexpected error uploading owner profile photo")
+            return jsonify({"code": "SERVER_ERROR", "error": "Could not upload profile photo."}), 500
+
+    @app.delete("/api/admin/avatar")
+    def admin_delete_avatar():
+        _username, err_resp = _require_admin()
+        if err_resp:
+            return err_resp
+
+        try:
+            updated = site_store.remove_owner_avatar()
+            return jsonify(updated), 200
+        except SiteStoreError as err:
+            return jsonify({"code": err.code, "error": err.message}), err.http_status
+        except Exception:
+            logger.exception("Unexpected error removing owner profile photo")
+            return jsonify({"code": "SERVER_ERROR", "error": "Could not remove profile photo."}), 500
 
     @app.errorhandler(400)
     def bad_request(_exc):

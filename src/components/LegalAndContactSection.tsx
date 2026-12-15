@@ -14,6 +14,7 @@ interface LegalAndContactSectionProps {
   t: TranslationStrings;
   lang: Language;
   onNavigate?: (path: PageRoutePath) => void;
+  contactEmailOverride?: string;
 }
 
 type LegalTab = 'privacy' | 'terms' | 'copyright';
@@ -22,9 +23,12 @@ export function LegalAndContactSection({
   t,
   lang,
   onNavigate,
+  contactEmailOverride,
 }: LegalAndContactSectionProps) {
   const [activeTab, setActiveTab] = useState<LegalTab>('privacy');
   const activeContent = t.legal[activeTab];
+  const resolvedContactEmail = (contactEmailOverride || '').trim() || CONTACT_EMAIL;
+  const resolvedDmcaEmail = DMCA_EMAIL || resolvedContactEmail;
 
   const handleLink = (
     event: React.MouseEvent<HTMLAnchorElement>,
@@ -188,23 +192,23 @@ export function LegalAndContactSection({
             </ul>
           </div>
 
-          {CONTACT_EMAIL ? (
+          {resolvedContactEmail ? (
             <div className="space-y-3">
               <a
-                href={`mailto:${CONTACT_EMAIL}?subject=${encodeURIComponent('[Daxora] Inquiry')}`}
+                href={`mailto:${resolvedContactEmail}?subject=${encodeURIComponent('[Daxora] Inquiry')}`}
                 className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-[#7C3AED] to-[#2563EB] px-5 py-3 text-sm font-bold text-white shadow-md shadow-indigo-500/20 transition-all hover:brightness-105 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] focus-visible:ring-offset-2"
               >
                 <Mail className="h-4 w-4" aria-hidden="true" />
-                <span>{CONTACT_EMAIL}</span>
+                <span>{resolvedContactEmail}</span>
               </a>
-              {DMCA_EMAIL && DMCA_EMAIL !== CONTACT_EMAIL && (
+              {resolvedDmcaEmail && resolvedDmcaEmail !== resolvedContactEmail && (
                 <p className="text-center text-xs text-slate-500">
                   {lang === 'en' ? 'Copyright / DMCA:' : 'कॉपीराइट / DMCA:'}{' '}
                   <a
-                    href={`mailto:${DMCA_EMAIL}`}
+                    href={`mailto:${resolvedDmcaEmail}`}
                     className="font-semibold text-slate-700 hover:text-[#7C3AED] hover:underline"
                   >
-                    {DMCA_EMAIL}
+                    {resolvedDmcaEmail}
                   </a>
                 </p>
               )}

@@ -107,6 +107,22 @@ class Config:
     TEMP_FILE_TTL_SECONDS: int = _int_env("TEMP_FILE_TTL_SECONDS", 600)
     CLEANUP_INTERVAL_SECONDS: int = _int_env("CLEANUP_INTERVAL_SECONDS", 60)
 
+    # Persistent storage for site settings SQLite DB and owner profile uploads
+    # On Render, attach a Persistent Disk (e.g. /var/data) and set PERSISTENT_DATA_DIR=/var/data
+    PERSISTENT_DATA_DIR: str = os.path.realpath(
+        os.environ.get(
+            "PERSISTENT_DATA_DIR",
+            os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"),
+        )
+    )
+    MAX_AVATAR_SIZE_BYTES: int = _int_env("MAX_AVATAR_SIZE_MB", 5) * 1024 * 1024
+
+    # Server-side Admin Dashboard configuration (never exposed to frontend)
+    ADMIN_USERNAME: str = os.environ.get("ADMIN_USERNAME", "admin").strip() or "admin"
+    ADMIN_PASSWORD: str = os.environ.get("ADMIN_PASSWORD", "")
+    ADMIN_SESSION_TTL_SECONDS: int = _int_env("ADMIN_SESSION_TTL_SECONDS", 43200)
+    ADMIN_LOGIN_RATE_LIMIT: int = _int_env("ADMIN_LOGIN_RATE_LIMIT", 6)
+
     # Deployment region metadata (provided automatically by Render as RENDER_REGION, e.g. "singapore" or "oregon")
     RENDER_REGION: str = os.environ.get("RENDER_REGION", "").strip().lower()
 

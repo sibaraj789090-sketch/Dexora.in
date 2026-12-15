@@ -19,9 +19,13 @@ import {
   YouTubeIcon,
 } from './components/PlatformIcons';
 import { PlatformLandingContent } from './components/PlatformLandingContent';
+import { SocialConnectSection } from './components/SocialConnectSection';
 import { SupportedPlatformsSection } from './components/SupportedPlatformsSection';
 import { UrlInputCard } from './components/UrlInputCard';
 
+const AdminDashboard = lazy(() =>
+  import('./components/admin/AdminDashboard').then((m) => ({ default: m.AdminDashboard }))
+);
 const InstallAppModal = lazy(() =>
   import('./components/InstallAppModal').then((m) => ({ default: m.InstallAppModal }))
 );
@@ -31,6 +35,7 @@ const VideoResultCard = lazy(() =>
 import { resolveLocalizedError, TRANSLATIONS } from './i18n/translations';
 import {
   buildPageJsonLd,
+  CONTACT_EMAIL,
   getSeoPageByPath,
   isInfoRoutePath,
   normalizeRoutePath,
@@ -48,6 +53,8 @@ import {
   getJobFileDownloadUrl,
   startDownloadJob,
 } from './services/api';
+import { fetchPublicSiteConfig, resolveBackendAssetUrl } from './services/siteApi';
+import type { PublicSiteConfig } from './types/site';
 import type { DownloadJob, Language, VideoInfo } from './types/video';
 import { detectAndValidateUrl, detectPlatformQuick } from './utils/platform';
 
@@ -56,10 +63,19 @@ interface BeforeInstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
 }
 
+function isAdminPathname(pathname: string): boolean {
+  const cleaned = (pathname || '/').split(/[?#]/)[0].replace(/\/+$/, '') || '/';
+  return cleaned === '/admin' || cleaned.startsWith('/admin/');
+}
+
 export default function App() {
+  const [isAdminRoute, setIsAdminRoute] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? isAdminPathname(window.location.pathname) : false
+  );
   const [currentPath, setCurrentPath] = useState<PageRoutePath>(() =>
     typeof window !== 'undefined' ? normalizeRoutePath(window.location.pathname) : '/'
   );
+  const [publicSite, setPublicSite] = useState<PublicSiteConfig | null>(null);
   const [lang, setLang] = useState<Language>('en');
   const [url, setUrl] = useState('');
   const [isAnalyzing, setIsAnalyzing] = useState(false);
@@ -107,6 +123,15 @@ export default function App() {
     document.body.removeChild(link);
   }, []);
 
+  const refreshPublicSiteConfig = useCallback(async (signal?: AbortSignal) => {
+    try {
+      const data = await fetchPublicSiteConfig(signal);
+      setPublicSite(data);
+    } catch {
+      // Non-blocking: public downloader works normally even if site settings fail to load
+    }
+  }, []);
+
   useEffect(() => {
     const standalone =
       window.matchMedia?.('(display-mode: standalone)').matches ||
@@ -114,6 +139,10 @@ export default function App() {
     if (standalone) {
       setIsInstalled(true);
     }
+
+    // Load dynamic owner profile, social links, and contact email from persistent backend
+    const siteController = new AbortController();
+    void refreshPublicSiteConfig(siteController.signal);
 
     // Silently wake up external production backend (e.g. Render free tier) so first analyze is fast
     const wakeController = new AbortController();
@@ -139,7 +168,11 @@ export default function App() {
     };
 
     const handlePopState = () => {
-      setCurrentPath(normalizeRoutePath(window.location.pathname));
+      const nextAdmin = isAdminPathname(window.location.pathname);
+      setIsAdminRoute(nextAdmin);
+      if (!nextAdmin) {
+        setCurrentPath(normalizeRoutePath(window.location.pathname));
+      }
     };
 
     window.addEventListener('beforeinstallprompt', handleBeforeInstall);
@@ -155,14 +188,14 @@ export default function App() {
       stopPolling();
       analyzeAbortRef.current?.abort();
       wakeController.abort();
+      siteController.abort();
     };
-  }, [stopPolling]);
+  }, [refreshPublicSiteConfig, stopPolling]);
 
-  // Keep <title>, meta description, canonical, OpenGraph, Twitter, and JSON-LD synced on route navigation
+  const liveContactEmail = (publicSite?.contact_email || '').trim() || CONTACT_EMAIL;
+
+  // Keep <title>, meta description, robots, canonical, OpenGraph, Twitter, and JSON-LD synced on route navigation
   useEffect(() => {
-    const seoPage = getSeoPageByPath(currentPath);
-    document.title = seoPage.title;
-
     const upsertMeta = (attr: 'name' | 'property', key: string, value: string) => {
       let tag = document.head.querySelector(`meta[${attr}="${key}"]`) as HTMLMetaElement | null;
       if (!tag) {
@@ -172,6 +205,16 @@ export default function App() {
       }
       tag.setAttribute('content', value);
     };
+
+    if (isAdminRoute) {
+      document.title = 'Admin Dashboard | Daxora';
+      upsertMeta('name', 'robots', 'noindex, nofollow');
+      return;
+    }
+
+    upsertMeta('name', 'robots', 'index, follow');
+    const seoPage = getSeoPageByPath(currentPath);
+    document.title = seoPage.title;
 
     upsertMeta('name', 'description', seoPage.description);
     upsertMeta('property', 'og:title', seoPage.title);
@@ -197,8 +240,8 @@ export default function App() {
       ldScript.type = 'application/ld+json';
       document.head.appendChild(ldScript);
     }
-    ldScript.textContent = JSON.stringify(buildPageJsonLd(seoPage));
-  }, [currentPath]);
+    ldScript.textContent = JSON.stringify(buildPageJsonLd(seoPage, liveContactEmail));
+  }, [currentPath, isAdminRoute, liveContactEmail]);
 
   useEffect(() => {
     document.documentElement.lang = lang;
@@ -210,6 +253,7 @@ export default function App() {
     if (window.location.pathname + window.location.hash !== nextUrl) {
       window.history.pushState({}, '', nextUrl);
     }
+    setIsAdminRoute(false);
     setCurrentPath(normalized);
 
     if (hash) {
@@ -430,6 +474,27 @@ export default function App() {
   const activePlatformContent = activePlatform ? PLATFORM_LANDING_CONTENT[activePlatform][lang] : null;
   const showPromoBar =
     showMobilePromo && !promoDismissed && !isInstalled && !videoInfo && !isInfoPage && !cookieSettingsOpen;
+  const ownerPhotoUrl = resolveBackendAssetUrl(publicSite?.owner_photo_url || null);
+
+  if (isAdminRoute) {
+    return (
+      <Suspense
+        fallback={
+          <div className="flex min-h-screen items-center justify-center bg-[#F8F9FC] text-sm font-medium text-slate-600">
+            Loading Daxora Admin…
+          </div>
+        }
+      >
+        <AdminDashboard
+          onBackToSite={() => {
+            void refreshPublicSiteConfig();
+            navigateTo('/');
+          }}
+          onSiteUpdated={() => refreshPublicSiteConfig()}
+        />
+      </Suspense>
+    );
+  }
 
   const handlePlatformChipNav = (
     event: React.MouseEvent<HTMLAnchorElement>,
@@ -458,6 +523,10 @@ export default function App() {
         onNavigate={navigateTo}
         onToggleLanguage={handleToggleLanguage}
         onInstallClick={() => void handleInstallClick()}
+        ownerPhotoUrl={ownerPhotoUrl}
+        ownerName={publicSite?.owner_name || ''}
+        showOwnerPhoto={publicSite?.show_owner_photo ?? true}
+        siteNameOverride={publicSite?.site_name}
       />
 
       <main id="main-content">
@@ -467,6 +536,8 @@ export default function App() {
           lang={lang}
           onNavigate={(path) => navigateTo(path)}
           onOpenCookieSettings={() => setCookieSettingsOpen(true)}
+          contactEmailOverride={liveContactEmail}
+          ownerNameOverride={publicSite?.owner_name || ''}
         />
       ) : (
       <>
@@ -617,6 +688,18 @@ export default function App() {
           showPromoBar ? 'pb-28 md:pb-20' : 'pb-20'
         }`}
       >
+        {/* Connect With Us: Immediately below the main video downloader card & above How It Works */}
+        <SocialConnectSection
+          title={publicSite?.social_section_title || 'Connect With Us'}
+          subtitle={publicSite?.social_section_subtitle || ''}
+          ownerName={publicSite?.owner_name || ''}
+          ownerRole={publicSite?.owner_role || ''}
+          socialLinks={publicSite?.social_links || []}
+          contactEmail={liveContactEmail}
+          lang={lang}
+          showSection={publicSite?.show_social_section ?? true}
+        />
+
         {activePlatform ? (
           <PlatformLandingContent
             platform={activePlatform}
@@ -632,7 +715,12 @@ export default function App() {
             <SupportedPlatformsSection t={t} onNavigate={(path) => navigateTo(path)} />
             <EducationalGuideSection lang={lang} onNavigate={(path) => navigateTo(path)} />
             <FaqSection t={t} />
-            <LegalAndContactSection t={t} lang={lang} onNavigate={(path) => navigateTo(path)} />
+            <LegalAndContactSection
+              t={t}
+              lang={lang}
+              onNavigate={(path) => navigateTo(path)}
+              contactEmailOverride={liveContactEmail}
+            />
           </>
         )}
       </div>
