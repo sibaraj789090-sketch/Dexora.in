@@ -32,6 +32,65 @@ BROWSER_USER_AGENT = (
 )
 
 
+def _install_curl_cffi_ipv4_resolver() -> None:
+    """Ensure yt-dlp's curl_cffi request handler enforces CURLOPT_IPRESOLVE=CURL_IPRESOLVE_V4 when source_address='0.0.0.0'.
+
+    On dual-stack IPv6+IPv4 cloud servers (e.g. Render), Instagram strips DASH/progressive audio tracks
+    on many Reels when logged-out requests connect over IPv6 (yt-dlp#16327). Setting both source_address='0.0.0.0'
+    and CURL_IPRESOLVE_V4 forces IPv4-only DNS resolution (A records) across urllib, requests, and curl_cffi.
+    """
+    try:
+        from curl_cffi.const import CurlIpResolve, CurlOpt
+        from yt_dlp.networking import _curlcffi as yt_curlcffi
+        import curl_cffi
+    except Exception:
+        return
+
+    rh_cls = getattr(yt_curlcffi, "CurlCFFIRH", None)
+    if rh_cls is None or getattr(rh_cls, "_daxora_ipv4_patched", False):
+        return
+
+    orig_create = rh_cls._create_instance
+
+    def _patched_create_instance(self: Any, cookiejar: Any = None) -> Any:
+        if getattr(self, "source_address", None) == "0.0.0.0":
+            try:
+                return curl_cffi.requests.Session(
+                    cookies=cookiejar,
+                    curl_options={CurlOpt.IPRESOLVE: CurlIpResolve.V4},
+                )
+            except TypeError:
+                session = orig_create(self, cookiejar=cookiejar)
+                try:
+                    session.curl.setopt(CurlOpt.IPRESOLVE, CurlIpResolve.V4)
+                except Exception:
+                    pass
+                return session
+        return orig_create(self, cookiejar=cookiejar)
+
+    rh_cls._create_instance = _patched_create_instance
+    rh_cls._daxora_ipv4_patched = True
+
+
+_install_curl_cffi_ipv4_resolver()
+
+
+def _is_ipv4_bind_error(exc: Exception) -> bool:
+    """Detect local IPv4 bind/interface failures (e.g., on rare IPv6-only hosts) so we can retry without source_address."""
+    raw = str(exc).lower()
+    return any(
+        token in raw
+        for token in (
+            "interface_failed",
+            "couldn't bind",
+            "could not bind",
+            "cannot assign requested address",
+            "failed binding local connection end",
+            "bind failed",
+        )
+    )
+
+
 class _WebpageImpersonateYoutubeDL(yt_dlp.YoutubeDL):
     """Keeps curl_cffi TLS impersonation enabled while skipping Instagram's audio-stripping GraphQL query."""
 
@@ -266,7 +325,7 @@ def probe_media_streams(file_path: str) -> dict[str, Any]:
     return _parse_probe_streams(streams)
 
 
-def probe_remote_media_streams(media_url: str) -> dict[str, Any]:
+def probe_remote_media_streams(media_url: str, platform: str | None = None) -> dict[str, Any]:
     """Quickly inspect a validated public HTTPS media URL header via ffprobe (no full download)."""
     probe_bin = ffprobe_path()
     empty = {
@@ -294,25 +353,44 @@ def probe_remote_media_streams(media_url: str) -> dict[str, Any]:
     except UrlValidationError:
         return empty
 
+    cmd = [
+        probe_bin,
+        "-v",
+        "error",
+        "-user_agent",
+        BROWSER_USER_AGENT,
+    ]
+    if platform == "instagram":
+        cmd.extend(
+            [
+                "-headers",
+                "Referer: https://www.instagram.com/\r\nAccept-Language: en-IN,en-US;q=0.9,en;q=0.8\r\n",
+            ]
+        )
+    proxy_raw = Config.proxy_for_platform(platform)
+    if proxy_raw:
+        proxy_parsed = urlparse(proxy_raw)
+        if proxy_parsed.scheme.lower() in ("http", "https") and proxy_parsed.hostname:
+            cmd.extend(["-http_proxy", proxy_raw])
+
+    cmd.extend(
+        [
+            "-rw_timeout",
+            "10000000",
+            "-show_entries",
+            "stream=index,codec_type,codec_name,profile,channels,sample_rate",
+            "-of",
+            "json",
+            candidate,
+        ]
+    )
+
     try:
         proc = subprocess.run(
-            [
-                probe_bin,
-                "-v",
-                "error",
-                "-user_agent",
-                BROWSER_USER_AGENT,
-                "-rw_timeout",
-                "6000000",
-                "-show_entries",
-                "stream=index,codec_type,codec_name,profile,channels,sample_rate",
-                "-of",
-                "json",
-                candidate,
-            ],
+            cmd,
             capture_output=True,
             text=True,
-            timeout=10,
+            timeout=14,
             shell=False,
             check=False,
         )
@@ -321,6 +399,7 @@ def probe_remote_media_streams(media_url: str) -> dict[str, Any]:
         return empty
 
     if proc.returncode != 0:
+        logger.info("Remote ffprobe returned non-zero (%s): %s", proc.returncode, proc.stderr.strip()[:160])
         return {**empty, "available": True}
 
     try:
@@ -1017,9 +1096,9 @@ def _classify_raw_formats(
     verified_silent_prog_ids: set[str] = set()
 
     # Probe Instagram progressive candidates via ffprobe header inspection when needed
-    # (always when no separate DASH audio exists, or up to 1 candidate when verifying progressive fallback).
+    # (up to 3 candidates when no separate DASH audio exists, stopping early once verified audio is found).
     if platform == "instagram" and verify_progressive_audio and has_ffprobe():
-        max_probes = 2 if merge_audio is None else 1
+        max_probes = 3 if merge_audio is None else 1
         probed_count = 0
         for candidate in raw_formats:
             if probed_count >= max_probes:
@@ -1038,7 +1117,7 @@ def _classify_raw_formats(
                 verified_audio_prog_ids.add(cand_id)
                 continue
             probed_count += 1
-            remote_probe = probe_remote_media_streams(str(cand_url))
+            remote_probe = probe_remote_media_streams(str(cand_url), platform=platform)
             if remote_probe.get("available") and remote_probe.get("has_audio"):
                 verified_audio_prog_ids.add(cand_id)
                 logger.info(
@@ -1047,6 +1126,8 @@ def _classify_raw_formats(
                     remote_probe.get("audio_codecs"),
                     remote_probe.get("audio_profiles"),
                 )
+                if merge_audio is None:
+                    break
             elif remote_probe.get("available") and remote_probe.get("has_video") and not remote_probe.get("has_audio"):
                 verified_silent_prog_ids.add(cand_id)
                 logger.info(
@@ -1198,6 +1279,7 @@ def _normalize_formats(
     info: dict[str, Any],
     max_bytes: int,
     platform: str | None = None,
+    classified: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     """Build a clean, deduplicated list of real video and audio download options.
 
@@ -1208,7 +1290,8 @@ def _normalize_formats(
     duration = info.get("duration")
     ffmpeg_ok = has_ffmpeg()
 
-    classified = _classify_raw_formats(raw_formats, platform=platform, verify_progressive_audio=True)
+    if classified is None:
+        classified = _classify_raw_formats(raw_formats, platform=platform, verify_progressive_audio=True)
     best_audio_by_ext: dict[str, dict[str, Any]] = classified["best_audio_by_ext"]
     best_audio_overall: dict[str, Any] | None = classified["best_audio_overall"]
     merge_audio: dict[str, Any] | None = classified["merge_audio"]
@@ -1417,7 +1500,7 @@ def _normalize_formats(
         needs_merge = False
         has_audio_flag = bool(info_acodec and info_acodec not in ("none", "unknown"))
         if not has_audio_flag and platform == "instagram" and has_ffprobe():
-            rp = probe_remote_media_streams(str(info.get("url")))
+            rp = probe_remote_media_streams(str(info.get("url")), platform=platform)
             has_audio_flag = bool(rp.get("available") and rp.get("has_audio"))
         if not has_audio_flag and ffmpeg_ok and merge_audio_id:
             fallback_fid = f"{fallback_fid}+{merge_audio_id}"
@@ -1714,48 +1797,66 @@ class VideoDownloaderService:
             with primary_cls(opts) as ydl:
                 info = self._unwrap_playlist_info(ydl.extract_info(job.url, download=False), job.platform)
         except Exception as primary_exc:
-            raw_err = str(primary_exc).lower()
-            is_yt_bot_challenge = (
-                job.platform == "youtube"
-                and not Config.YTDLP_YOUTUBE_PLAYER_CLIENTS
-                and any(
-                    tok in raw_err
-                    for tok in ("not a bot", "po_token", "confirm you're not a bot", "confirm you\u2019re not a bot")
+            if opts.get("source_address") == "0.0.0.0" and _is_ipv4_bind_error(primary_exc):
+                logger.warning(
+                    "[job=%s] IPv4 source_address bind failed on host; retrying with default IP stack",
+                    job.job_id[:8],
                 )
-            )
-            if not is_yt_bot_challenge:
-                raise
-            logger.info(
-                "[job=%s] YouTube default client challenged during download pre-check; trying fallback player clients",
-                job.job_id[:8],
-            )
-            fb_opts = self._base_ydl_opts(ydl_logger, platform="youtube")
-            fb_opts["skip_download"] = True
-            fb_opts["socket_timeout"] = min(Config.SOCKET_TIMEOUT_SECONDS, 10)
-            yt_args = dict((fb_opts.get("extractor_args") or {}).get("youtube") or {})
-            yt_args["player_client"] = ["tv_simply", "android_vr"]
-            fb_opts["extractor_args"] = {"youtube": yt_args}
-            with yt_dlp.YoutubeDL(fb_opts) as fb_ydl:
-                info = self._unwrap_playlist_info(fb_ydl.extract_info(job.url, download=False), job.platform)
+                retry_opts = dict(opts)
+                retry_opts.pop("source_address", None)
+                with primary_cls(retry_opts) as retry_ydl:
+                    info = self._unwrap_playlist_info(retry_ydl.extract_info(job.url, download=False), job.platform)
+            else:
+                raw_err = str(primary_exc).lower()
+                is_yt_bot_challenge = (
+                    job.platform == "youtube"
+                    and not Config.YTDLP_YOUTUBE_PLAYER_CLIENTS
+                    and any(
+                        tok in raw_err
+                        for tok in ("not a bot", "po_token", "confirm you're not a bot", "confirm you\u2019re not a bot")
+                    )
+                )
+                if not is_yt_bot_challenge:
+                    raise
+                logger.info(
+                    "[job=%s] YouTube default client challenged during download pre-check; trying fallback player clients",
+                    job.job_id[:8],
+                )
+                fb_opts = self._base_ydl_opts(ydl_logger, platform="youtube")
+                fb_opts["skip_download"] = True
+                fb_opts["socket_timeout"] = min(Config.SOCKET_TIMEOUT_SECONDS, 10)
+                yt_args = dict((fb_opts.get("extractor_args") or {}).get("youtube") or {})
+                yt_args["player_client"] = ["tv_simply", "android_vr"]
+                fb_opts["extractor_args"] = {"youtube": yt_args}
+                with yt_dlp.YoutubeDL(fb_opts) as fb_ydl:
+                    info = self._unwrap_playlist_info(fb_ydl.extract_info(job.url, download=False), job.platform)
 
         if job.platform == "instagram" and not _has_any_audio_format(info, platform="instagram"):
             logger.info(
-                "[job=%s] Instagram primary extractor returned no verified audio; trying webpage fallbacks before selecting formats",
+                "[job=%s] Instagram primary extractor (ipv4=%s) returned no verified audio; trying fallbacks before selecting formats",
                 job.job_id[:8],
+                bool(opts.get("source_address") == "0.0.0.0"),
             )
-            fallback_modes: list[tuple[str, type[yt_dlp.YoutubeDL]]] = [
-                ("webpage_impersonate", _WebpageImpersonateYoutubeDL),
-                ("reel_webpage_impersonate", _ReelWebpageImpersonateYoutubeDL),
-                ("no_impersonate", _NoImpersonateYoutubeDL),
-                ("default", yt_dlp.YoutubeDL),
+            fallback_modes: list[tuple[str, type[yt_dlp.YoutubeDL], dict[str, Any]]] = [
+                ("webpage_impersonate", _WebpageImpersonateYoutubeDL, {}),
+                ("reel_webpage_impersonate", _ReelWebpageImpersonateYoutubeDL, {}),
+                ("safari_impersonate", yt_dlp.YoutubeDL, {"_safari_impersonate": True}),
+                ("no_impersonate", _NoImpersonateYoutubeDL, {}),
+                ("default", yt_dlp.YoutubeDL, {}),
             ]
-            for mode_name, candidate_cls in fallback_modes:
-                if candidate_cls is primary_cls:
+            for mode_name, candidate_cls, extra_cfg in fallback_modes:
+                if candidate_cls is primary_cls and not extra_cfg:
                     continue
                 try:
                     fb_opts = self._base_ydl_opts(ydl_logger, platform="instagram")
                     fb_opts["skip_download"] = True
                     fb_opts["socket_timeout"] = min(Config.SOCKET_TIMEOUT_SECONDS, 10)
+                    if extra_cfg.get("_safari_impersonate"):
+                        try:
+                            from yt_dlp.networking.impersonate import ImpersonateTarget
+                            fb_opts["impersonate"] = ImpersonateTarget.from_str("safari")
+                        except Exception:
+                            continue
                     with candidate_cls(fb_opts) as fb_ydl:
                         alt_info = self._unwrap_playlist_info(
                             fb_ydl.extract_info(job.url, download=False),
@@ -1767,7 +1868,7 @@ class VideoDownloaderService:
                             job.job_id[:8],
                             mode_name,
                         )
-                        if mode_name != "default":
+                        if mode_name not in ("default", "safari_impersonate"):
                             self._set_ig_extractor_mode(job.url, mode_name)
                         return alt_info, candidate_cls
                 except Exception as fb_exc:
@@ -2269,6 +2370,11 @@ class VideoDownloaderService:
             opts["http_headers"] = {
                 "Accept-Language": "en-IN,en-US;q=0.9,en;q=0.8",
             }
+            # Force IPv4 on Instagram when no explicit proxy is configured:
+            # dual-stack cloud servers (Render/AWS/GCP) connect to Instagram over IPv6 by default,
+            # causing Instagram to strip DASH/progressive audio on many Reels (yt-dlp#16327).
+            if Config.YTDLP_INSTAGRAM_FORCE_IPV4 and not proxy_url:
+                opts["source_address"] = "0.0.0.0"
         if platform == "youtube":
             yt_args: dict[str, list[str]] = {}
             if Config.YTDLP_YOUTUBE_PLAYER_CLIENTS:
@@ -2286,7 +2392,12 @@ class VideoDownloaderService:
         def _extract() -> dict[str, Any]:
             opts = self._base_ydl_opts(ydl_logger, platform=validated.platform)
             opts["skip_download"] = True
-            logger.info("Analyzing %s URL via yt-dlp %s", validated.platform, yt_dlp.version.__version__)
+            logger.info(
+                "Analyzing %s URL via yt-dlp %s (force_ipv4=%s)",
+                validated.platform,
+                yt_dlp.version.__version__,
+                bool(opts.get("source_address") == "0.0.0.0"),
+            )
 
             try:
                 with yt_dlp.YoutubeDL(opts) as ydl:
@@ -2295,49 +2406,66 @@ class VideoDownloaderService:
                         validated.platform,
                     )
             except Exception as primary_exc:
-                raw_err = str(primary_exc).lower()
-                is_yt_bot_challenge = (
-                    validated.platform == "youtube"
-                    and not Config.YTDLP_YOUTUBE_PLAYER_CLIENTS
-                    and any(tok in raw_err for tok in ("not a bot", "po_token", "confirm you're not a bot", "confirm you\u2019re not a bot"))
-                )
-                if not is_yt_bot_challenge:
-                    raise
-                logger.info("YouTube default client challenged on server IP; retrying with fallback player clients")
-                fb_logger = _CapturingLogger(context="analyze:youtube-fallback")
-                fb_opts = self._base_ydl_opts(fb_logger, platform="youtube")
-                fb_opts["skip_download"] = True
-                fb_opts["socket_timeout"] = min(Config.SOCKET_TIMEOUT_SECONDS, 10)
-                yt_extractor_args = dict((fb_opts.get("extractor_args") or {}).get("youtube") or {})
-                yt_extractor_args["player_client"] = ["tv_simply", "android_vr"]
-                fb_opts["extractor_args"] = {"youtube": yt_extractor_args}
-                try:
-                    with yt_dlp.YoutubeDL(fb_opts) as fb_ydl:
+                if opts.get("source_address") == "0.0.0.0" and _is_ipv4_bind_error(primary_exc):
+                    logger.warning("IPv4 source_address bind failed during analyze; retrying with default IP stack")
+                    retry_opts = dict(opts)
+                    retry_opts.pop("source_address", None)
+                    with yt_dlp.YoutubeDL(retry_opts) as retry_ydl:
                         info = self._unwrap_playlist_info(
-                            fb_ydl.extract_info(validated.normalized_url, download=False),
+                            retry_ydl.extract_info(validated.normalized_url, download=False),
                             validated.platform,
                         )
-                except Exception:
-                    raise primary_exc
+                else:
+                    raw_err = str(primary_exc).lower()
+                    is_yt_bot_challenge = (
+                        validated.platform == "youtube"
+                        and not Config.YTDLP_YOUTUBE_PLAYER_CLIENTS
+                        and any(tok in raw_err for tok in ("not a bot", "po_token", "confirm you're not a bot", "confirm you\u2019re not a bot"))
+                    )
+                    if not is_yt_bot_challenge:
+                        raise
+                    logger.info("YouTube default client challenged on server IP; retrying with fallback player clients")
+                    fb_logger = _CapturingLogger(context="analyze:youtube-fallback")
+                    fb_opts = self._base_ydl_opts(fb_logger, platform="youtube")
+                    fb_opts["skip_download"] = True
+                    fb_opts["socket_timeout"] = min(Config.SOCKET_TIMEOUT_SECONDS, 10)
+                    yt_extractor_args = dict((fb_opts.get("extractor_args") or {}).get("youtube") or {})
+                    yt_extractor_args["player_client"] = ["tv_simply", "android_vr"]
+                    fb_opts["extractor_args"] = {"youtube": yt_extractor_args}
+                    try:
+                        with yt_dlp.YoutubeDL(fb_opts) as fb_ydl:
+                            info = self._unwrap_playlist_info(
+                                fb_ydl.extract_info(validated.normalized_url, download=False),
+                                validated.platform,
+                            )
+                    except Exception:
+                        raise primary_exc
 
             # Instagram GraphQL (PolarisLoggedOutDesktopWWWPostRootContentQuery) strips audio on some Reels
-            # where the webpage RelayPrefetchedStreamCache still includes full DASH audio + muxed MP4 audio.
-            # Try webpage extraction WITH curl_cffi TLS impersonation first so datacenter IPs aren't login-redirected.
+            # where webpage RelayPrefetchedStreamCache or alternate TLS impersonation still includes audio.
             if validated.platform == "instagram" and not _has_any_audio_format(info, platform="instagram"):
                 logger.info(
-                    "Instagram primary GraphQL returned no verified audio streams; trying webpage extractors with TLS impersonation"
+                    "Instagram primary GraphQL (ipv4=%s) returned no verified audio streams; trying webpage & TLS fallbacks",
+                    bool(opts.get("source_address") == "0.0.0.0"),
                 )
-                fallback_modes = (
-                    ("webpage_impersonate", _WebpageImpersonateYoutubeDL),
-                    ("reel_webpage_impersonate", _ReelWebpageImpersonateYoutubeDL),
-                    ("no_impersonate", _NoImpersonateYoutubeDL),
+                fallback_modes: tuple[tuple[str, type[yt_dlp.YoutubeDL], dict[str, Any]], ...] = (
+                    ("webpage_impersonate", _WebpageImpersonateYoutubeDL, {}),
+                    ("reel_webpage_impersonate", _ReelWebpageImpersonateYoutubeDL, {}),
+                    ("safari_impersonate", yt_dlp.YoutubeDL, {"_safari_impersonate": True}),
+                    ("no_impersonate", _NoImpersonateYoutubeDL, {}),
                 )
-                for mode_name, ydl_cls in fallback_modes:
+                for mode_name, ydl_cls, extra_cfg in fallback_modes:
                     try:
                         fallback_logger = _CapturingLogger(context=f"analyze:instagram-{mode_name}")
                         fallback_opts = self._base_ydl_opts(fallback_logger, platform="instagram")
                         fallback_opts["skip_download"] = True
                         fallback_opts["socket_timeout"] = min(Config.SOCKET_TIMEOUT_SECONDS, 10)
+                        if extra_cfg.get("_safari_impersonate"):
+                            try:
+                                from yt_dlp.networking.impersonate import ImpersonateTarget
+                                fallback_opts["impersonate"] = ImpersonateTarget.from_str("safari")
+                            except Exception:
+                                continue
                         with ydl_cls(fallback_opts) as fallback_ydl:
                             alt_info = self._unwrap_playlist_info(
                                 fallback_ydl.extract_info(validated.normalized_url, download=False),
@@ -2348,7 +2476,8 @@ class VideoDownloaderService:
                                 "Instagram fallback (%s) recovered accessible audio stream(s)",
                                 mode_name,
                             )
-                            self._set_ig_extractor_mode(validated.normalized_url, mode_name)
+                            if mode_name != "safari_impersonate":
+                                self._set_ig_extractor_mode(validated.normalized_url, mode_name)
                             return alt_info
                     except Exception as fb_exc:
                         logger.info(
@@ -2394,10 +2523,15 @@ class VideoDownloaderService:
             )
 
         raw_fmts = info.get("formats") or []
-        classified = _classify_raw_formats(raw_fmts, platform=validated.platform, verify_progressive_audio=False)
+        classified = _classify_raw_formats(raw_fmts, platform=validated.platform, verify_progressive_audio=True)
         self._log_available_formats("analyze", validated.platform, classified)
 
-        formats = _normalize_formats(info, Config.MAX_DOWNLOAD_SIZE_BYTES, platform=validated.platform)
+        formats = _normalize_formats(
+            info,
+            Config.MAX_DOWNLOAD_SIZE_BYTES,
+            platform=validated.platform,
+            classified=classified,
+        )
         if not formats:
             logger.warning(
                 "No downloadable non-DRM formats returned for platform=%s (warnings=%s)",
@@ -2642,10 +2776,25 @@ class VideoDownloaderService:
                     opts["merge_output_format"] = "mp4"
                     opts["postprocessor_args"] = {"merger": ["-movflags", "+faststart"]}
 
-                with used_ydl_cls(opts) as ydl:
-                    dl_info = ydl.extract_info(job.url, download=True)
-                    if isinstance(dl_info, dict):
-                        info = self._unwrap_playlist_info(dl_info, job.platform)
+                try:
+                    with used_ydl_cls(opts) as ydl:
+                        dl_info = ydl.extract_info(job.url, download=True)
+                        if isinstance(dl_info, dict):
+                            info = self._unwrap_playlist_info(dl_info, job.platform)
+                except Exception as dl_exc:
+                    if opts.get("source_address") == "0.0.0.0" and _is_ipv4_bind_error(dl_exc):
+                        logger.warning(
+                            "[job=%s] IPv4 source_address bind failed during download; retrying with default IP stack",
+                            job.job_id[:8],
+                        )
+                        retry_opts = dict(opts)
+                        retry_opts.pop("source_address", None)
+                        with used_ydl_cls(retry_opts) as retry_ydl:
+                            dl_info = retry_ydl.extract_info(job.url, download=True)
+                            if isinstance(dl_info, dict):
+                                info = self._unwrap_playlist_info(dl_info, job.platform)
+                    else:
+                        raise
 
                 if job._cancel_requested:
                     raise _JobCancelledError()

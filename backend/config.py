@@ -123,6 +123,10 @@ class Config:
     YTDLP_YOUTUBE_COOKIES_FILE: str = os.environ.get("YTDLP_YOUTUBE_COOKIES_FILE", "").strip()
     YTDLP_YOUTUBE_COOKIES_B64: str = os.environ.get("YTDLP_YOUTUBE_COOKIES_B64", "").strip()
 
+    # Force IPv4 for Instagram requests by default: Instagram frequently strips audio tracks
+    # (returning video-only 1920p/1280p streams) when logged-out requests arrive over cloud IPv6.
+    YTDLP_INSTAGRAM_FORCE_IPV4: bool = _bool_env("YTDLP_INSTAGRAM_FORCE_IPV4", True)
+
     YTDLP_YOUTUBE_PLAYER_CLIENTS: tuple[str, ...] = tuple(
         c.strip()
         for c in os.environ.get("YTDLP_YOUTUBE_PLAYER_CLIENTS", "").split(",")

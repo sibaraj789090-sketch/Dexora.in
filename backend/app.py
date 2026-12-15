@@ -69,6 +69,7 @@ def _health_payload() -> dict:
         "ffmpeg_available": has_ffmpeg(),
         "ffprobe_available": has_ffprobe(),
         "curl_cffi_available": _has_curl_cffi(),
+        "instagram_force_ipv4": Config.YTDLP_INSTAGRAM_FORCE_IPV4,
         "proxy_configured": Config.has_any_proxy(),
         "cookies_configured": Config.has_any_cookies(),
         "js_runtimes": list(detect_js_runtimes().keys()),
