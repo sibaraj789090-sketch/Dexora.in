@@ -431,7 +431,11 @@ export default function App() {
     autoTriggeredJobRef.current = null;
 
     try {
-      const initialJob = await startDownloadJob(videoInfo.url, selectedFormatId);
+      const selectedFmt = videoInfo.formats.find((f) => f.format_id === selectedFormatId);
+      const initialJob = await startDownloadJob(videoInfo.url, selectedFormatId, {
+        kind: selectedFmt?.kind,
+        height: selectedFmt?.height,
+      });
       setDownloadJob(initialJob);
 
       let consecutiveNetworkErrors = 0;

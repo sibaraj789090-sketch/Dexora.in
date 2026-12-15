@@ -261,7 +261,30 @@ def create_app() -> Flask:
         try:
             validated = validate_video_url(payload.get("url", ""), resolve_dns=True)
             format_id = validate_format_id(payload.get("format_id", "best"))
-            job = downloader.start_download(validated, format_id)
+
+            raw_kind = payload.get("kind")
+            requested_kind: str | None = None
+            if raw_kind is not None:
+                if not isinstance(raw_kind, str) or raw_kind.strip().lower() not in ("video", "audio"):
+                    raise UrlValidationError("INVALID_FORMAT", "Invalid media kind requested.")
+                requested_kind = raw_kind.strip().lower()
+
+            raw_height = payload.get("height")
+            requested_height: int | None = None
+            if raw_height is not None:
+                if isinstance(raw_height, bool) or not isinstance(raw_height, (int, float)):
+                    raise UrlValidationError("INVALID_FORMAT", "Invalid resolution requested.")
+                h_int = int(raw_height)
+                if h_int < 0 or h_int > 8640:
+                    raise UrlValidationError("INVALID_FORMAT", "Invalid resolution requested.")
+                requested_height = h_int
+
+            job = downloader.start_download(
+                validated,
+                format_id,
+                requested_kind=requested_kind,
+                requested_height=requested_height,
+            )
             return jsonify(job.to_public_dict()), 202
         except UrlValidationError as err:
             logger.warning("[req=%s] /api/download validation error: %s", getattr(g, "request_id", "-"), err.code)

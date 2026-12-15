@@ -412,6 +412,10 @@ export const TRANSLATIONS: Record<Language, TranslationStrings> = {
         'Instagram did not provide an accessible audio stream for this Reel, or the video has no audio track.',
       AUDIO_MERGE_FAILED:
         'Could not merge audio and video into a playable MP4 file right now. Please try another quality option.',
+      FFMPEG_MISSING:
+        'FFmpeg is not installed on the server, so audio and video cannot be merged into an MP4 right now.',
+      FFPROBE_MISSING:
+        'FFprobe is not installed on the server, so audio and video streams cannot be verified right now.',
       PLATFORM_RESTRICTED:
         'The platform temporarily blocked automated access from this server IP (bot check or HTTP 403). Try another public video or retry later.',
       PLATFORM_RATE_LIMITED:
@@ -684,6 +688,10 @@ export const TRANSLATIONS: Record<Language, TranslationStrings> = {
         'Instagram ने इस Reel के लिए कोई ऑडियो स्ट्रीम उपलब्ध नहीं कराई है, या इस वीडियो में ध्वनि नहीं है।',
       AUDIO_MERGE_FAILED:
         'ऑडियो और वीडियो को MP4 में मर्ज करने में समस्या आई। कृपया दूसरा क्वालिटी विकल्प चुनें।',
+      FFMPEG_MISSING:
+        'सर्वर पर FFmpeg उपलब्ध नहीं है, इसलिए ऑडियो और वीडियो को MP4 में मर्ज नहीं किया जा सकता।',
+      FFPROBE_MISSING:
+        'सर्वर पर FFprobe उपलब्ध नहीं है, इसलिए ऑडियो और वीडियो स्ट्रीम की जाँच नहीं हो सकी।',
       PLATFORM_RESTRICTED:
         'प्लेटफ़ॉर्म ने इस सर्वर IP से स्वचालित अनुरोध को अस्थायी रूप से रोका है (बॉट जाँच या HTTP 403)। कृपया बाद में या किसी अन्य पब्लिक लिंक के साथ प्रयास करें।',
       PLATFORM_RATE_LIMITED:

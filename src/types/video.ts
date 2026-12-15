@@ -25,6 +25,8 @@ export interface VideoInfo {
   view_count: number | null;
   upload_date: string | null;
   max_size_mb: number;
+  has_audio?: boolean;
+  audio_notice?: string | null;
   formats: VideoFormat[];
 }
 
@@ -47,6 +49,12 @@ export interface DownloadJob {
   eta_seconds: number | null;
   filename: string | null;
   file_size: number | null;
+  has_video?: boolean | null;
+  has_audio?: boolean | null;
+  video_codec?: string | null;
+  audio_codec?: string | null;
+  audio_profile?: string | null;
+  audio_warning?: string | null;
   error_code: string | null;
   error_message: string | null;
 }

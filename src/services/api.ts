@@ -234,16 +234,27 @@ export async function analyzeVideoUrl(url: string, signal?: AbortSignal): Promis
   }
 }
 
-export async function startDownloadJob(url: string, formatId: string): Promise<DownloadJob> {
+export async function startDownloadJob(
+  url: string,
+  formatId: string,
+  options?: { kind?: 'video' | 'audio'; height?: number }
+): Promise<DownloadJob> {
   const { signal, cleanup, didTimeout } = buildTimeoutSignal(STANDARD_REQUEST_TIMEOUT_MS);
   try {
+    const body: Record<string, unknown> = { url, format_id: formatId };
+    if (options?.kind) {
+      body.kind = options.kind;
+    }
+    if (typeof options?.height === 'number' && options.height > 0) {
+      body.height = options.height;
+    }
     const response = await fetch(`${API_BASE}/api/download`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         Accept: 'application/json',
       },
-      body: JSON.stringify({ url, format_id: formatId }),
+      body: JSON.stringify(body),
       signal,
     });
     return await parseJsonResponse<DownloadJob>(response);

@@ -318,13 +318,13 @@ export function VideoResultCard({
           {/* Honest notice when the source platform returned only video-only (muted) streams */}
           {activeTab === 'video' &&
             videoFormats.length > 0 &&
-            videoFormats.every((f) => !f.has_audio) && (
+            (video.has_audio === false || videoFormats.every((f) => !f.has_audio)) && (
               <div
                 role="status"
                 className="flex items-start gap-2.5 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs sm:text-sm text-amber-900"
               >
                 <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" aria-hidden="true" />
-                <p className="leading-relaxed">{t.result.noAudioNotice}</p>
+                <p className="leading-relaxed">{video.audio_notice || t.result.noAudioNotice}</p>
               </div>
             )}
 
@@ -493,6 +493,16 @@ export function VideoResultCard({
                   </span>
                 )}
               </div>
+
+              {isReady && downloadJob.has_audio === false && downloadJob.audio_warning && (
+                <div
+                  role="status"
+                  className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900"
+                >
+                  <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" aria-hidden="true" />
+                  <p className="leading-relaxed">{downloadJob.audio_warning}</p>
+                </div>
+              )}
             </div>
           )}
 
