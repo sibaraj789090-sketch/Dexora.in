@@ -26,6 +26,7 @@ import {
 } from 'lucide-react';
 import { ApiRequestError } from '../../services/api';
 import {
+  adminConfigToPublicConfig,
   changeAdminPassword,
   deleteAdminAvatar,
   fetchAdminAuthStatus,
@@ -33,6 +34,8 @@ import {
   isSafeExternalUrl,
   loginAdmin,
   logoutAdmin,
+  normalizeExternalUrl,
+  notifyPublicSiteUpdated,
   resolveBackendAssetUrl,
   setupInitialAdmin,
   updateAdminSettings,
@@ -43,6 +46,7 @@ import type {
   AdminAuthStatus,
   AdminSiteConfig,
   AdminSocialLink,
+  PublicSiteConfig,
   SiteSettingsFields,
 } from '../../types/site';
 import { BrandMark } from '../PlatformIcons';
@@ -58,7 +62,7 @@ interface ToastMessage {
 
 interface AdminDashboardProps {
   onBackToSite: () => void;
-  onSiteUpdated: () => Promise<void> | void;
+  onSiteUpdated: (latestPublic?: PublicSiteConfig) => Promise<void> | void;
 }
 
 const ALLOWED_IMAGE_MIME = new Set(['image/jpeg', 'image/png', 'image/webp']);
@@ -159,6 +163,15 @@ export function AdminDashboard({ onBackToSite, onSiteUpdated }: AdminDashboardPr
     setSettingsDraft(nextConfig.settings);
     setSocialDraft(nextConfig.social_links);
   }, []);
+
+  const broadcastSiteUpdate = useCallback(
+    async (updatedConfig: AdminSiteConfig) => {
+      const publicSnapshot = adminConfigToPublicConfig(updatedConfig);
+      notifyPublicSiteUpdated(publicSnapshot);
+      await onSiteUpdated(publicSnapshot);
+    },
+    [onSiteUpdated]
+  );
 
   const loadAdminDashboardData = useCallback(
     async (token: string) => {
@@ -299,7 +312,11 @@ export function AdminDashboard({ onBackToSite, onSiteUpdated }: AdminDashboardPr
     if (!authToken || !selectedFile) return;
     setAvatarBusy(true);
     try {
-      const updated = await uploadAdminAvatar(authToken, selectedFile);
+      let updated = await uploadAdminAvatar(authToken, selectedFile);
+      // Ensure photo visibility is enabled if user explicitly uploads a photo
+      if (!updated.settings.show_owner_photo) {
+        updated = await updateAdminSettings(authToken, { show_owner_photo: true });
+      }
       syncFromConfig(updated);
       if (selectedPreviewUrl) {
         URL.revokeObjectURL(selectedPreviewUrl);
@@ -309,8 +326,8 @@ export function AdminDashboard({ onBackToSite, onSiteUpdated }: AdminDashboardPr
       if (fileInputRef.current) {
         fileInputRef.current.value = '';
       }
-      await onSiteUpdated();
-      pushToast('success', 'Owner profile photo saved and live on the website.');
+      await broadcastSiteUpdate(updated);
+      pushToast('success', 'Owner profile photo saved and live in the website header.');
     } catch (err) {
       pushToast('error', err instanceof Error ? err.message : 'Failed to upload profile photo.');
     } finally {
@@ -325,7 +342,7 @@ export function AdminDashboard({ onBackToSite, onSiteUpdated }: AdminDashboardPr
       const updated = await deleteAdminAvatar(authToken);
       syncFromConfig(updated);
       setConfirmRemoveAvatar(false);
-      await onSiteUpdated();
+      await broadcastSiteUpdate(updated);
       pushToast('success', 'Owner profile photo removed from the website.');
     } catch (err) {
       pushToast('error', err instanceof Error ? err.message : 'Failed to remove profile photo.');
@@ -339,14 +356,26 @@ export function AdminDashboard({ onBackToSite, onSiteUpdated }: AdminDashboardPr
     if (!authToken) return;
     setSavingProfile(true);
     try {
+      // If a new photo was selected but not yet uploaded, upload it automatically so it is never lost
+      if (selectedFile) {
+        await uploadAdminAvatar(authToken, selectedFile);
+        if (selectedPreviewUrl) {
+          URL.revokeObjectURL(selectedPreviewUrl);
+        }
+        setSelectedFile(null);
+        setSelectedPreviewUrl(null);
+        if (fileInputRef.current) {
+          fileInputRef.current.value = '';
+        }
+      }
       const updated = await updateAdminSettings(authToken, {
         owner_name: settingsDraft.owner_name,
         owner_role: settingsDraft.owner_role,
         show_owner_photo: settingsDraft.show_owner_photo,
       });
       syncFromConfig(updated);
-      await onSiteUpdated();
-      pushToast('success', 'Owner profile settings saved.');
+      await broadcastSiteUpdate(updated);
+      pushToast('success', 'Owner profile settings saved and live on the website.');
     } catch (err) {
       pushToast('error', err instanceof Error ? err.message : 'Could not save profile settings.');
     } finally {
@@ -360,20 +389,31 @@ export function AdminDashboard({ onBackToSite, onSiteUpdated }: AdminDashboardPr
     value: string | boolean
   ) => {
     setSocialDraft((prev) =>
-      prev.map((item) => (item.id === id ? { ...item, [field]: value } : item))
+      prev.map((item) => {
+        if (item.id !== id) return item;
+        if (field === 'url' && typeof value === 'string') {
+          const prevEmpty = !item.url.trim();
+          const nextTrimmed = value.trim();
+          // Auto-enable when entering a URL into an empty slot; auto-disable when cleared
+          const nextEnabled =
+            !nextTrimmed ? false : prevEmpty ? true : item.enabled;
+          return { ...item, url: value, enabled: nextEnabled };
+        }
+        return { ...item, [field]: value };
+      })
     );
   };
 
   const handleAddCustomSocialLink = (event: React.FormEvent) => {
     event.preventDefault();
     const label = newCustomLabel.trim();
-    const url = newCustomUrl.trim();
+    const normalizedUrl = normalizeExternalUrl(newCustomUrl);
     if (!label) {
       pushToast('error', 'Please enter a label for the custom link.');
       return;
     }
-    if (!isSafeExternalUrl(url)) {
-      pushToast('error', 'Please enter a valid URL starting with https:// or http://.');
+    if (!isSafeExternalUrl(normalizedUrl)) {
+      pushToast('error', 'Please enter a valid URL (e.g. https://example.com/your-profile).');
       return;
     }
     if (socialDraft.length >= 20) {
@@ -387,7 +427,7 @@ export function AdminDashboard({ onBackToSite, onSiteUpdated }: AdminDashboardPr
         id: newId,
         platform: 'custom',
         label,
-        url,
+        url: normalizedUrl,
         enabled: true,
         is_custom: true,
         sort_order: prev.length,
@@ -405,35 +445,52 @@ export function AdminDashboard({ onBackToSite, onSiteUpdated }: AdminDashboardPr
   const handleSaveSocialLinks = async () => {
     if (!authToken) return;
 
-    for (const item of socialDraft) {
-      const trimmedUrl = item.url.trim();
-      if (item.enabled && !isSafeExternalUrl(trimmedUrl)) {
+    const normalizedDraft = socialDraft.map((item, idx) => {
+      const normalizedUrl = normalizeExternalUrl(item.url);
+      return {
+        ...item,
+        label: item.label.trim() || item.platform,
+        url: normalizedUrl,
+        sort_order: idx,
+      };
+    });
+
+    for (const item of normalizedDraft) {
+      if (item.enabled && !isSafeExternalUrl(item.url)) {
         pushToast(
           'error',
-          `Please enter a valid https:// URL for "${item.label}" before enabling it.`
+          `Please enter a valid URL for "${item.label}" before enabling it.`
         );
         return;
       }
-      if (trimmedUrl && !isSafeExternalUrl(trimmedUrl)) {
-        pushToast('error', `The URL for "${item.label}" must start with https:// or http://.`);
+      if (item.url && !isSafeExternalUrl(item.url)) {
+        pushToast('error', `The URL for "${item.label}" must be a valid https:// or http:// link.`);
         return;
       }
     }
 
     setSavingSocial(true);
     try {
-      const payload = socialDraft.map((item, idx) => ({
+      const payload = normalizedDraft.map((item, idx) => ({
         id: item.id,
         platform: item.platform,
-        label: item.label.trim() || item.platform,
-        url: item.url.trim(),
+        label: item.label,
+        url: item.url,
         enabled: item.enabled,
         sort_order: idx,
       }));
       const updated = await updateAdminSocialLinks(authToken, payload);
       syncFromConfig(updated);
-      await onSiteUpdated();
-      pushToast('success', 'Social media links saved and updated on the live website.');
+      await broadcastSiteUpdate(updated);
+      const liveCount = updated.social_links.filter(
+        (l) => l.enabled && isSafeExternalUrl(l.url)
+      ).length;
+      pushToast(
+        'success',
+        liveCount > 0
+          ? `Saved! ${liveCount} social ${liveCount === 1 ? 'link is' : 'links are'} now live on your homepage.`
+          : 'Social links saved. Toggle at least one link with a URL to Visible to display it on your homepage.'
+      );
     } catch (err) {
       pushToast('error', err instanceof Error ? err.message : 'Could not save social links.');
     } finally {
@@ -455,7 +512,7 @@ export function AdminDashboard({ onBackToSite, onSiteUpdated }: AdminDashboardPr
         contact_email: trimmed,
       });
       syncFromConfig(updated);
-      await onSiteUpdated();
+      await broadcastSiteUpdate(updated);
       pushToast(
         'success',
         trimmed
@@ -486,7 +543,7 @@ export function AdminDashboard({ onBackToSite, onSiteUpdated }: AdminDashboardPr
         show_social_section: settingsDraft.show_social_section,
       });
       syncFromConfig(updated);
-      await onSiteUpdated();
+      await broadcastSiteUpdate(updated);
       pushToast('success', 'Website settings saved and published.');
     } catch (err) {
       pushToast('error', err instanceof Error ? err.message : 'Could not save website settings.');
@@ -986,15 +1043,42 @@ export function AdminDashboard({ onBackToSite, onSiteUpdated }: AdminDashboardPr
                       </div>
 
                       <div className="rounded-2xl border border-slate-200/80 bg-white p-5">
-                        <p className="text-xs font-medium text-slate-500">Security Mode</p>
-                        <p className="mt-2 text-base font-bold text-emerald-700">
-                          {config?.meta.env_managed_auth ? 'Server Env Locked' : 'Protected (Scrypt)'}
+                        <p className="text-xs font-medium text-slate-500">Storage &amp; Security</p>
+                        <p
+                          className={`mt-2 text-base font-bold ${
+                            config?.meta.is_ephemeral_render ? 'text-amber-700' : 'text-emerald-700'
+                          }`}
+                        >
+                          {config?.meta.storage_mode === 'postgresql'
+                            ? config.meta.supabase_storage_configured
+                              ? 'PostgreSQL + Supabase Storage'
+                              : 'PostgreSQL Connected'
+                            : config?.meta.storage_mode === 'postgresql_unconfigured'
+                              ? 'Database Not Configured'
+                              : config?.meta.is_ephemeral_render
+                                ? 'Temporary Render Disk'
+                                : 'Local Development DB'}
                         </p>
                         <p className="mt-1 text-xs text-slate-500">
-                          Bearer session · SQLite storage
+                          {config?.meta.env_managed_auth ? 'Server Env Auth' : 'Scrypt Protected Auth'}
                         </p>
                       </div>
                     </div>
+
+                    {config?.meta.is_ephemeral_render && (
+                      <div
+                        role="alert"
+                        className="flex items-start gap-3 rounded-2xl border border-amber-200 bg-amber-50/90 px-4 py-3.5 text-xs sm:text-sm text-amber-950"
+                      >
+                        <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" aria-hidden="true" />
+                        <div className="space-y-1">
+                          <p className="font-bold">Configure Supabase PostgreSQL &amp; Storage on Render</p>
+                          <p className="leading-relaxed text-amber-900">
+                            Set <code className="rounded bg-amber-100 px-1 py-0.5 font-mono text-xs">DATABASE_URL</code> (Supabase PostgreSQL Session Pooler) plus <code className="rounded bg-amber-100 px-1 py-0.5 font-mono text-xs">SUPABASE_URL</code> and <code className="rounded bg-amber-100 px-1 py-0.5 font-mono text-xs">SUPABASE_SERVICE_ROLE_KEY</code> in your Render service Environment Variables to persist owner photos, social links, contact email, and admin settings permanently.
+                          </p>
+                        </div>
+                      </div>
+                    )}
 
                     {/* Live Header Lockup Preview */}
                     <section className="rounded-3xl border border-slate-200/80 bg-white p-6">
@@ -1178,6 +1262,16 @@ export function AdminDashboard({ onBackToSite, onSiteUpdated }: AdminDashboardPr
                             </label>
                           </div>
 
+                          {selectedFile && (
+                            <div className="rounded-xl border border-purple-200 bg-purple-50/80 px-3.5 py-2.5 text-xs font-medium text-purple-900">
+                              New photo selected ({selectedFile.name}). Click{' '}
+                              <span className="font-bold">
+                                {config?.owner_photo ? 'Replace Profile Photo' : 'Upload & Publish Photo'}
+                              </span>{' '}
+                              below to publish it to the live website header.
+                            </div>
+                          )}
+
                           <div className="flex flex-wrap items-center gap-3">
                             <button
                               type="button"
@@ -1191,7 +1285,7 @@ export function AdminDashboard({ onBackToSite, onSiteUpdated }: AdminDashboardPr
                                 <Upload className="h-4 w-4" aria-hidden="true" />
                               )}
                               <span>
-                                {config?.owner_photo ? 'Replace Profile Photo' : 'Upload Profile Photo'}
+                                {config?.owner_photo ? 'Replace Profile Photo' : 'Upload & Publish Photo'}
                               </span>
                             </button>
 
@@ -1404,21 +1498,32 @@ export function AdminDashboard({ onBackToSite, onSiteUpdated }: AdminDashboardPr
                               </div>
 
                               <div className="flex items-center justify-between gap-3 md:shrink-0">
-                                <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
-                                  <input
-                                    type="checkbox"
-                                    checked={item.enabled}
-                                    onChange={(e) =>
-                                      handleSocialFieldChange(item.id, 'enabled', e.target.checked)
-                                    }
-                                    className="h-4 w-4 rounded border-slate-300 text-[#7C3AED] focus:ring-[#7C3AED]"
-                                  />
-                                  <span>{item.enabled ? 'Enabled' : 'Disabled'}</span>
-                                </label>
+                                <button
+                                  type="button"
+                                  role="switch"
+                                  aria-checked={item.enabled}
+                                  onClick={() =>
+                                    handleSocialFieldChange(item.id, 'enabled', !item.enabled)
+                                  }
+                                  className={`inline-flex min-h-[36px] items-center gap-2 rounded-xl border px-3 text-xs font-semibold transition-colors cursor-pointer ${
+                                    item.enabled
+                                      ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                                      : 'border-slate-200 bg-white text-slate-500 hover:text-slate-700'
+                                  }`}
+                                >
+                                  <span
+                                    className={`inline-flex h-4 w-7 items-center rounded-full p-0.5 transition-colors ${
+                                      item.enabled ? 'bg-emerald-500 justify-end' : 'bg-slate-300 justify-start'
+                                    }`}
+                                  >
+                                    <span className="h-3 w-3 rounded-full bg-white shadow-xs" />
+                                  </span>
+                                  <span>{item.enabled ? 'Visible' : 'Hidden'}</span>
+                                </button>
 
                                 {hasValidUrl && (
                                   <a
-                                    href={item.url}
+                                    href={normalizeExternalUrl(item.url)}
                                     target="_blank"
                                     rel="noopener noreferrer"
                                     title={`Open ${item.label}`}

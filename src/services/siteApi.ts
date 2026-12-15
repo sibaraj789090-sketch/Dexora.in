@@ -8,13 +8,33 @@ import type {
   SiteSettingsFields,
 } from '../types/site';
 
-const REQUEST_TIMEOUT_MS = 30_000;
+const REQUEST_TIMEOUT_MS = 45_000;
+const PUBLIC_SITE_CACHE_KEY = 'daxora_public_site_cache_v1';
+const SITE_SYNC_CHANNEL = 'daxora_site_sync_v1';
+const BARE_DOMAIN_PATTERN = /^(?:[a-zA-Z0-9-]+\.)+[a-zA-Z]{2,}(?:[/:?#].*)?$/;
+
+export function normalizeExternalUrl(rawUrl?: string | null): string {
+  if (!rawUrl) return '';
+  let trimmed = rawUrl.trim();
+  if (!trimmed) return '';
+  if (!trimmed.includes('://') && !/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) {
+    if (BARE_DOMAIN_PATTERN.test(trimmed)) {
+      trimmed = `https://${trimmed}`;
+    }
+  }
+  return trimmed;
+}
 
 export function isSafeExternalUrl(rawUrl?: string | null): boolean {
-  if (!rawUrl) return false;
+  const normalized = normalizeExternalUrl(rawUrl);
+  if (!normalized) return false;
   try {
-    const parsed = new URL(rawUrl.trim());
-    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+    const parsed = new URL(normalized);
+    return (
+      (parsed.protocol === 'https:' || parsed.protocol === 'http:') &&
+      Boolean(parsed.hostname) &&
+      parsed.hostname.includes('.')
+    );
   } catch {
     return false;
   }
@@ -32,6 +52,117 @@ export function resolveBackendAssetUrl(assetPath?: string | null): string | null
     return trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
   }
   return `${base}${trimmed.startsWith('/') ? trimmed : `/${trimmed}`}`;
+}
+
+export function adminConfigToPublicConfig(adminConfig: AdminSiteConfig): PublicSiteConfig {
+  const enabledLinks = adminConfig.social_links
+    .filter((item) => item.enabled && isSafeExternalUrl(item.url))
+    .sort((a, b) => a.sort_order - b.sort_order)
+    .map((item) => ({
+      id: item.id,
+      platform: item.platform,
+      label: item.label,
+      url: normalizeExternalUrl(item.url),
+      is_custom: item.is_custom,
+    }));
+
+  const showPhoto = adminConfig.settings.show_owner_photo;
+  const ownerPhotoUrl = showPhoto && adminConfig.owner_photo ? adminConfig.owner_photo.url : null;
+
+  return {
+    ...adminConfig.settings,
+    owner_photo_url: ownerPhotoUrl,
+    owner_photo_updated_at: adminConfig.owner_photo?.updated_at ?? null,
+    social_links: enabledLinks,
+    updated_at: Math.max(
+      adminConfig.meta.updated_at || 0,
+      adminConfig.owner_photo?.updated_at || 0
+    ),
+  };
+}
+
+/**
+ * Public display cache ONLY (never stores credentials or session tokens).
+ * Keeps public branding/links/photo visible immediately during Render cold starts,
+ * and always revalidates fresh from GET /api/site/public.
+ */
+export function readCachedPublicSiteConfig(): PublicSiteConfig | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(PUBLIC_SITE_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as PublicSiteConfig;
+    if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.social_links)) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function writeCachedPublicSiteConfig(data: PublicSiteConfig): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(PUBLIC_SITE_CACHE_KEY, JSON.stringify(data));
+  } catch {
+    // Ignore storage quota or private-mode errors
+  }
+}
+
+export function notifyPublicSiteUpdated(data: PublicSiteConfig): void {
+  writeCachedPublicSiteConfig(data);
+  if (typeof window === 'undefined') return;
+  try {
+    if ('BroadcastChannel' in window) {
+      const channel = new BroadcastChannel(SITE_SYNC_CHANNEL);
+      channel.postMessage({ type: 'SITE_UPDATED', payload: data });
+      channel.close();
+    }
+  } catch {
+    // BroadcastChannel unavailable
+  }
+}
+
+export function subscribePublicSiteUpdates(
+  onUpdate: (data: PublicSiteConfig) => void
+): () => void {
+  if (typeof window === 'undefined') return () => {};
+
+  let channel: BroadcastChannel | null = null;
+  try {
+    if ('BroadcastChannel' in window) {
+      channel = new BroadcastChannel(SITE_SYNC_CHANNEL);
+      channel.onmessage = (event: MessageEvent) => {
+        if (event.data?.type === 'SITE_UPDATED' && event.data?.payload) {
+          onUpdate(event.data.payload as PublicSiteConfig);
+        }
+      };
+    }
+  } catch {
+    channel = null;
+  }
+
+  const handleStorage = (event: StorageEvent) => {
+    if (event.key !== PUBLIC_SITE_CACHE_KEY || !event.newValue) return;
+    try {
+      const parsed = JSON.parse(event.newValue) as PublicSiteConfig;
+      if (parsed && Array.isArray(parsed.social_links)) {
+        onUpdate(parsed);
+      }
+    } catch {
+      // Ignore malformed cache payload
+    }
+  };
+
+  window.addEventListener('storage', handleStorage);
+
+  return () => {
+    window.removeEventListener('storage', handleStorage);
+    if (channel) {
+      channel.close();
+    }
+  };
 }
 
 async function requestJson<T>(
@@ -128,7 +259,42 @@ async function requestJson<T>(
 }
 
 export async function fetchPublicSiteConfig(signal?: AbortSignal): Promise<PublicSiteConfig> {
-  return requestJson<PublicSiteConfig>('/api/site/public', { signal });
+  const data = await requestJson<PublicSiteConfig>('/api/site/public', { signal });
+  writeCachedPublicSiteConfig(data);
+  return data;
+}
+
+export async function fetchPublicSiteConfigWithRetry(
+  signal?: AbortSignal,
+  maxAttempts = 3
+): Promise<PublicSiteConfig> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    if (signal?.aborted) {
+      throw new DOMException('Aborted', 'AbortError');
+    }
+    try {
+      return await fetchPublicSiteConfig(signal);
+    } catch (err) {
+      lastError = err;
+      if (signal?.aborted || attempt === maxAttempts - 1) {
+        throw err;
+      }
+      const delayMs = 1500 * (attempt + 1);
+      await new Promise<void>((resolve, reject) => {
+        const timer = window.setTimeout(() => {
+          signal?.removeEventListener('abort', onAbort);
+          resolve();
+        }, delayMs);
+        const onAbort = () => {
+          window.clearTimeout(timer);
+          reject(new DOMException('Aborted', 'AbortError'));
+        };
+        signal?.addEventListener('abort', onAbort, { once: true });
+      });
+    }
+  }
+  throw lastError;
 }
 
 export async function fetchAdminAuthStatus(

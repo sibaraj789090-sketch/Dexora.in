@@ -53,7 +53,12 @@ import {
   getJobFileDownloadUrl,
   startDownloadJob,
 } from './services/api';
-import { fetchPublicSiteConfig, resolveBackendAssetUrl } from './services/siteApi';
+import {
+  fetchPublicSiteConfigWithRetry,
+  readCachedPublicSiteConfig,
+  resolveBackendAssetUrl,
+  subscribePublicSiteUpdates,
+} from './services/siteApi';
 import type { PublicSiteConfig } from './types/site';
 import type { DownloadJob, Language, VideoInfo } from './types/video';
 import { detectAndValidateUrl, detectPlatformQuick } from './utils/platform';
@@ -75,7 +80,9 @@ export default function App() {
   const [currentPath, setCurrentPath] = useState<PageRoutePath>(() =>
     typeof window !== 'undefined' ? normalizeRoutePath(window.location.pathname) : '/'
   );
-  const [publicSite, setPublicSite] = useState<PublicSiteConfig | null>(null);
+  const [publicSite, setPublicSite] = useState<PublicSiteConfig | null>(() =>
+    readCachedPublicSiteConfig()
+  );
   const [lang, setLang] = useState<Language>('en');
   const [url, setUrl] = useState('');
   const [isAnalyzing, setIsAnalyzing] = useState(false);
@@ -125,7 +132,7 @@ export default function App() {
 
   const refreshPublicSiteConfig = useCallback(async (signal?: AbortSignal) => {
     try {
-      const data = await fetchPublicSiteConfig(signal);
+      const data = await fetchPublicSiteConfigWithRetry(signal);
       setPublicSite(data);
     } catch {
       // Non-blocking: public downloader works normally even if site settings fail to load
@@ -143,6 +150,11 @@ export default function App() {
     // Load dynamic owner profile, social links, and contact email from persistent backend
     const siteController = new AbortController();
     void refreshPublicSiteConfig(siteController.signal);
+
+    // Subscribe to instant cross-tab updates when changes are saved in /admin
+    const unsubscribeSync = subscribePublicSiteUpdates((nextData) => {
+      setPublicSite(nextData);
+    });
 
     // Silently wake up external production backend (e.g. Render free tier) so first analyze is fast
     const wakeController = new AbortController();
@@ -172,6 +184,13 @@ export default function App() {
       setIsAdminRoute(nextAdmin);
       if (!nextAdmin) {
         setCurrentPath(normalizeRoutePath(window.location.pathname));
+        void refreshPublicSiteConfig();
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible' && !isAdminPathname(window.location.pathname)) {
+        void refreshPublicSiteConfig();
       }
     };
 
@@ -179,12 +198,15 @@ export default function App() {
     window.addEventListener('appinstalled', handleAppInstalled);
     window.addEventListener('scroll', handleScroll, { passive: true });
     window.addEventListener('popstate', handlePopState);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
 
     return () => {
       window.removeEventListener('beforeinstallprompt', handleBeforeInstall);
       window.removeEventListener('appinstalled', handleAppInstalled);
       window.removeEventListener('scroll', handleScroll);
       window.removeEventListener('popstate', handlePopState);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      unsubscribeSync();
       stopPolling();
       analyzeAbortRef.current?.abort();
       wakeController.abort();
@@ -490,7 +512,12 @@ export default function App() {
             void refreshPublicSiteConfig();
             navigateTo('/');
           }}
-          onSiteUpdated={() => refreshPublicSiteConfig()}
+          onSiteUpdated={(latestPublic) => {
+            if (latestPublic) {
+              setPublicSite(latestPublic);
+            }
+            return refreshPublicSiteConfig();
+          }}
         />
       </Suspense>
     );

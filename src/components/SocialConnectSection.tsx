@@ -1,7 +1,7 @@
 import { ArrowUpRight, Globe, Mail } from 'lucide-react';
 import type { PublicSocialLink, SocialPlatform } from '../types/site';
 import type { Language } from '../types/video';
-import { isSafeExternalUrl } from '../services/siteApi';
+import { isSafeExternalUrl, normalizeExternalUrl } from '../services/siteApi';
 
 export function SocialBrandIcon({
   platform,
@@ -184,7 +184,7 @@ export function SocialConnectSection({
               {validLinks.map((item) => (
                 <li key={item.id}>
                   <a
-                    href={item.url}
+                    href={normalizeExternalUrl(item.url)}
                     target="_blank"
                     rel="noopener noreferrer"
                     className={`group flex min-h-[52px] items-center justify-between gap-2.5 rounded-2xl border border-slate-200/90 bg-[#F8F9FC]/70 px-3.5 py-2.5 text-sm font-semibold text-slate-800 transition-all duration-150 hover:-translate-y-0.5 hover:bg-white hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] focus-visible:ring-offset-2 ${platformHoverAccent(

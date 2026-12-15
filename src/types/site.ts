@@ -43,6 +43,7 @@ export interface OwnerPhotoMeta {
   url: string;
   mime_type: string;
   file_size: number;
+  storage_provider?: string;
   updated_at: number;
 }
 
@@ -53,6 +54,13 @@ export interface AdminSiteConfig {
   meta: {
     env_managed_auth: boolean;
     max_avatar_size_mb: number;
+    storage_mode?:
+      | 'postgresql'
+      | 'postgresql_unconfigured'
+      | 'sqlite_persistent'
+      | 'sqlite_ephemeral';
+    supabase_storage_configured?: boolean;
+    is_ephemeral_render?: boolean;
     updated_at: number;
   };
 }

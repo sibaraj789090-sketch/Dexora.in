@@ -107,8 +107,22 @@ class Config:
     TEMP_FILE_TTL_SECONDS: int = _int_env("TEMP_FILE_TTL_SECONDS", 600)
     CLEANUP_INTERVAL_SECONDS: int = _int_env("CLEANUP_INTERVAL_SECONDS", 60)
 
-    # Persistent storage for site settings SQLite DB and owner profile uploads
-    # On Render, attach a Persistent Disk (e.g. /var/data) and set PERSISTENT_DATA_DIR=/var/data
+    # Persistent storage for site settings, social links, and owner profile photo:
+    # 1) Supabase PostgreSQL via Session Pooler DATABASE_URL (server-side secret only)
+    # 2) Supabase Storage for persistent owner profile photo files (server-side service role key only)
+    DATABASE_URL: str = os.environ.get("DATABASE_URL", "").strip()
+    DB_POOL_MIN_SIZE: int = _int_env("DB_POOL_MIN_SIZE", 1)
+    DB_POOL_MAX_SIZE: int = _int_env("DB_POOL_MAX_SIZE", 5)
+    DB_CONNECT_TIMEOUT_SECONDS: int = _int_env("DB_CONNECT_TIMEOUT_SECONDS", 10)
+
+    SUPABASE_URL: str = os.environ.get("SUPABASE_URL", "").strip().rstrip("/")
+    SUPABASE_SERVICE_ROLE_KEY: str = os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "").strip()
+    SUPABASE_STORAGE_BUCKET: str = (
+        os.environ.get("SUPABASE_STORAGE_BUCKET", "daxora-assets").strip() or "daxora-assets"
+    )
+
+    IS_RENDER: bool = bool(os.environ.get("RENDER", "").strip())
+    PERSISTENT_DATA_DIR_EXPLICIT: bool = bool(os.environ.get("PERSISTENT_DATA_DIR", "").strip())
     PERSISTENT_DATA_DIR: str = os.path.realpath(
         os.environ.get(
             "PERSISTENT_DATA_DIR",

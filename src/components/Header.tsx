@@ -37,13 +37,19 @@ export function Header({
 }: HeaderProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [avatarFailed, setAvatarFailed] = useState(false);
+  const [avatarRetryCount, setAvatarRetryCount] = useState(0);
 
   useEffect(() => {
     setAvatarFailed(false);
+    setAvatarRetryCount(0);
   }, [ownerPhotoUrl]);
 
   const displayBrand = (siteNameOverride || '').trim() || t.brand;
-  const shouldRenderPhoto = Boolean(showOwnerPhoto && ownerPhotoUrl && !avatarFailed);
+  const effectivePhotoUrl =
+    ownerPhotoUrl && avatarRetryCount > 0
+      ? `${ownerPhotoUrl}${ownerPhotoUrl.includes('?') ? '&' : '?'}r=${avatarRetryCount}`
+      : ownerPhotoUrl;
+  const shouldRenderPhoto = Boolean(showOwnerPhoto && effectivePhotoUrl && !avatarFailed);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -117,7 +123,7 @@ export function Header({
               <span className="font-display">{displayBrand}</span>
             </a>
 
-            {shouldRenderPhoto && ownerPhotoUrl && (
+            {shouldRenderPhoto && effectivePhotoUrl && (
               <a
                 href="#connect-with-us"
                 title={ownerName ? `${ownerName} · ${displayBrand}` : `${displayBrand} Owner`}
@@ -131,13 +137,19 @@ export function Header({
               >
                 <span className="block h-full w-full overflow-hidden rounded-full bg-white ring-1 ring-white">
                   <img
-                    src={ownerPhotoUrl}
+                    src={effectivePhotoUrl}
                     alt={ownerName ? `${ownerName} profile photo` : `${displayBrand} owner profile photo`}
                     width={40}
                     height={40}
                     decoding="async"
                     referrerPolicy="no-referrer"
-                    onError={() => setAvatarFailed(true)}
+                    onError={() => {
+                      if (avatarRetryCount < 1) {
+                        window.setTimeout(() => setAvatarRetryCount((c) => c + 1), 2500);
+                      } else {
+                        setAvatarFailed(true);
+                      }
+                    }}
                     className="h-full w-full object-cover"
                   />
                 </span>
