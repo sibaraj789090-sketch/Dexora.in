@@ -41,9 +41,9 @@ export interface PublicSiteConfig extends SiteSettingsFields {
 
 export interface OwnerPhotoMeta {
   url: string;
+  storage_path: string | null;
   mime_type: string;
   file_size: number;
-  storage_provider?: string;
   updated_at: number;
 }
 
@@ -52,29 +52,18 @@ export interface AdminSiteConfig {
   owner_photo: OwnerPhotoMeta | null;
   social_links: AdminSocialLink[];
   meta: {
-    env_managed_auth: boolean;
     max_avatar_size_mb: number;
-    storage_mode?:
-      | 'postgresql'
-      | 'postgresql_unconfigured'
-      | 'sqlite_persistent'
-      | 'sqlite_ephemeral';
-    supabase_storage_configured?: boolean;
-    is_ephemeral_render?: boolean;
+    storage_bucket: string;
+    supabase_connected: boolean;
     updated_at: number;
   };
 }
 
-export interface AdminAuthStatus {
+export interface AdminSessionStatus {
   configured: boolean;
-  env_managed: boolean;
   authenticated: boolean;
-  username: string | null;
-}
-
-export interface AdminLoginSession {
-  token: string;
-  username: string;
-  expires_at: number;
-  env_managed: boolean;
+  authorized: boolean;
+  userId: string | null;
+  email: string | null;
+  configError: string | null;
 }

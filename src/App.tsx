@@ -58,6 +58,7 @@ import {
   readCachedPublicSiteConfig,
   resolveBackendAssetUrl,
   subscribePublicSiteUpdates,
+  subscribeSupabaseSiteRealtime,
 } from './services/siteApi';
 import type { PublicSiteConfig } from './types/site';
 import type { DownloadJob, Language, VideoInfo } from './types/video';
@@ -133,7 +134,9 @@ export default function App() {
   const refreshPublicSiteConfig = useCallback(async (signal?: AbortSignal) => {
     try {
       const data = await fetchPublicSiteConfigWithRetry(signal);
-      setPublicSite(data);
+      if (data) {
+        setPublicSite(data);
+      }
     } catch {
       // Non-blocking: public downloader works normally even if site settings fail to load
     }
@@ -147,13 +150,16 @@ export default function App() {
       setIsInstalled(true);
     }
 
-    // Load dynamic owner profile, social links, and contact email from persistent backend
+    // Load dynamic owner profile, social links, and contact email directly from Supabase
     const siteController = new AbortController();
     void refreshPublicSiteConfig(siteController.signal);
 
-    // Subscribe to instant cross-tab updates when changes are saved in /admin
+    // Subscribe to instant cross-tab updates and Supabase Realtime changes when saved in /admin
     const unsubscribeSync = subscribePublicSiteUpdates((nextData) => {
       setPublicSite(nextData);
+    });
+    const unsubscribeRealtime = subscribeSupabaseSiteRealtime(() => {
+      void refreshPublicSiteConfig();
     });
 
     // Silently wake up external production backend (e.g. Render free tier) so first analyze is fast
@@ -207,6 +213,7 @@ export default function App() {
       window.removeEventListener('popstate', handlePopState);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       unsubscribeSync();
+      unsubscribeRealtime();
       stopPolling();
       analyzeAbortRef.current?.abort();
       wakeController.abort();

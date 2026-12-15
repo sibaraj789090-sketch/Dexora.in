@@ -24,26 +24,25 @@ import {
   User,
   X,
 } from 'lucide-react';
-import { ApiRequestError } from '../../services/api';
 import {
   adminConfigToPublicConfig,
-  changeAdminPassword,
+  changeAdminPasswordWithSupabase,
   deleteAdminAvatar,
-  fetchAdminAuthStatus,
+  fetchAdminSessionStatus,
   fetchAdminSettings,
   isSafeExternalUrl,
-  loginAdmin,
-  logoutAdmin,
+  loginAdminWithSupabase,
+  logoutAdminWithSupabase,
   normalizeExternalUrl,
   notifyPublicSiteUpdated,
   resolveBackendAssetUrl,
-  setupInitialAdmin,
+  subscribeAdminAuthState,
   updateAdminSettings,
   updateAdminSocialLinks,
   uploadAdminAvatar,
 } from '../../services/siteApi';
 import type {
-  AdminAuthStatus,
+  AdminSessionStatus,
   AdminSiteConfig,
   AdminSocialLink,
   PublicSiteConfig,
@@ -76,16 +75,14 @@ function formatFileSize(bytes?: number | null): string {
 }
 
 export function AdminDashboard({ onBackToSite, onSiteUpdated }: AdminDashboardProps) {
-  // Keep admin session token strictly in React memory (never localStorage/sessionStorage)
-  const [authToken, setAuthToken] = useState<string | null>(null);
-  const [authStatus, setAuthStatus] = useState<AdminAuthStatus | null>(null);
+  // Supabase Auth session + public.admin_users authorization state
+  const [sessionStatus, setSessionStatus] = useState<AdminSessionStatus | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
   const [authError, setAuthError] = useState<string | null>(null);
 
-  // Login / Initial setup form state
-  const [usernameInput, setUsernameInput] = useState('admin');
+  // Supabase Auth email + password login form state
+  const [emailInput, setEmailInput] = useState('');
   const [passwordInput, setPasswordInput] = useState('');
-  const [confirmPasswordInput, setConfirmPasswordInput] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [authSubmitting, setAuthSubmitting] = useState(false);
 
@@ -173,103 +170,84 @@ export function AdminDashboard({ onBackToSite, onSiteUpdated }: AdminDashboardPr
     [onSiteUpdated]
   );
 
-  const loadAdminDashboardData = useCallback(
-    async (token: string) => {
-      setConfigLoading(true);
-      try {
-        const data = await fetchAdminSettings(token);
-        syncFromConfig(data);
-      } catch (err) {
-        if (err instanceof ApiRequestError && err.status === 401) {
-          setAuthToken(null);
-          setAuthStatus((prev) =>
-            prev ? { ...prev, authenticated: false, username: null } : prev
-          );
-          setAuthError('Your admin session expired. Please sign in again.');
-          return;
-        }
-        const msg =
-          err instanceof Error ? err.message : 'Unable to load admin settings from server.';
-        pushToast('error', msg);
-      } finally {
-        setConfigLoading(false);
-      }
-    },
-    [pushToast, syncFromConfig]
-  );
+  const loadAdminDashboardData = useCallback(async () => {
+    setConfigLoading(true);
+    try {
+      const data = await fetchAdminSettings();
+      syncFromConfig(data);
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Unable to load admin settings from Supabase.';
+      pushToast('error', msg);
+    } finally {
+      setConfigLoading(false);
+    }
+  }, [pushToast, syncFromConfig]);
 
-  // Check initial auth status on mount
-  useEffect(() => {
-    const controller = new AbortController();
-    setAuthLoading(true);
+  const refreshAdminSession = useCallback(async () => {
     setAuthError(null);
+    try {
+      const status = await fetchAdminSessionStatus();
+      setSessionStatus(status);
+      if (status.authenticated && status.authorized) {
+        await loadAdminDashboardData();
+      } else {
+        setConfig(null);
+        if (status.authenticated && !status.authorized) {
+          await logoutAdminWithSupabase();
+          setSessionStatus({
+            configured: true,
+            authenticated: false,
+            authorized: false,
+            userId: null,
+            email: null,
+            configError: null,
+          });
+          setAuthError(
+            'Your Supabase account is not listed in public.admin_users. Ask the project owner to grant admin access.'
+          );
+        }
+      }
+    } catch (err) {
+      setAuthError(
+        err instanceof Error ? err.message : 'Unable to verify Supabase administrator session.'
+      );
+    } finally {
+      setAuthLoading(false);
+    }
+  }, [loadAdminDashboardData]);
 
-    void fetchAdminAuthStatus(null, controller.signal)
-      .then((status) => {
-        setAuthStatus(status);
-      })
-      .catch((err) => {
-        if (err instanceof DOMException && err.name === 'AbortError') return;
-        setAuthError(
-          err instanceof Error
-            ? err.message
-            : 'Unable to reach the Daxora backend API. Please try again.'
-        );
-      })
-      .finally(() => {
-        setAuthLoading(false);
-      });
-
-    return () => controller.abort();
-  }, []);
+  // Verify initial Supabase Auth session & listen for auth state changes
+  useEffect(() => {
+    setAuthLoading(true);
+    void refreshAdminSession();
+    const unsubscribe = subscribeAdminAuthState(() => {
+      void refreshAdminSession();
+    });
+    return () => unsubscribe();
+  }, [refreshAdminSession]);
 
   const handleAuthSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
     setAuthError(null);
 
-    const trimmedUser = usernameInput.trim();
-    if (!trimmedUser) {
-      setAuthError('Please enter your admin username.');
+    const trimmedEmail = emailInput.trim().toLowerCase();
+    if (!EMAIL_PATTERN.test(trimmedEmail)) {
+      setAuthError('Please enter a valid administrator email address.');
       return;
     }
-
-    const isInitialSetup = authStatus && !authStatus.configured;
-    if (isInitialSetup) {
-      if (passwordInput.length < 10) {
-        setAuthError('Please choose a strong password with at least 10 characters.');
-        return;
-      }
-      if (passwordInput !== confirmPasswordInput) {
-        setAuthError('Passwords do not match.');
-        return;
-      }
-    } else if (!passwordInput) {
-      setAuthError('Please enter your admin password.');
+    if (!passwordInput) {
+      setAuthError('Please enter your administrator password.');
       return;
     }
 
     setAuthSubmitting(true);
     try {
-      const session = isInitialSetup
-        ? await setupInitialAdmin(trimmedUser, passwordInput)
-        : await loginAdmin(trimmedUser, passwordInput);
-
-      setAuthToken(session.token);
-      setAuthStatus({
-        configured: true,
-        env_managed: session.env_managed,
-        authenticated: true,
-        username: session.username,
-      });
+      const status = await loginAdminWithSupabase(trimmedEmail, passwordInput);
+      setSessionStatus(status);
       setPasswordInput('');
-      setConfirmPasswordInput('');
-      await loadAdminDashboardData(session.token);
-      pushToast(
-        'success',
-        isInitialSetup
-          ? 'Admin account created and signed in securely.'
-          : `Signed in as ${session.username}.`
-      );
+      await loadAdminDashboardData();
+      pushToast('success', `Signed in as ${status.email || trimmedEmail}.`);
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : 'Authentication failed.');
     } finally {
@@ -278,14 +256,20 @@ export function AdminDashboard({ onBackToSite, onSiteUpdated }: AdminDashboardPr
   };
 
   const handleLogout = async () => {
-    const tokenToRevoke = authToken;
-    setAuthToken(null);
     setConfig(null);
     setSidebarOpen(false);
-    setAuthStatus((prev) =>
-      prev ? { ...prev, authenticated: false, username: null } : prev
+    await logoutAdminWithSupabase();
+    setSessionStatus((prev) =>
+      prev
+        ? {
+            ...prev,
+            authenticated: false,
+            authorized: false,
+            userId: null,
+            email: null,
+          }
+        : prev
     );
-    await logoutAdmin(tokenToRevoke);
     pushToast('success', 'You have been signed out.');
   };
 
@@ -308,15 +292,13 @@ export function AdminDashboard({ onBackToSite, onSiteUpdated }: AdminDashboardPr
     setConfirmRemoveAvatar(false);
   };
 
+  const isAuthorizedAdmin = Boolean(sessionStatus?.authenticated && sessionStatus?.authorized);
+
   const handleUploadAvatar = async () => {
-    if (!authToken || !selectedFile) return;
+    if (!isAuthorizedAdmin || !selectedFile) return;
     setAvatarBusy(true);
     try {
-      let updated = await uploadAdminAvatar(authToken, selectedFile);
-      // Ensure photo visibility is enabled if user explicitly uploads a photo
-      if (!updated.settings.show_owner_photo) {
-        updated = await updateAdminSettings(authToken, { show_owner_photo: true });
-      }
+      const updated = await uploadAdminAvatar(selectedFile);
       syncFromConfig(updated);
       if (selectedPreviewUrl) {
         URL.revokeObjectURL(selectedPreviewUrl);
@@ -327,7 +309,7 @@ export function AdminDashboard({ onBackToSite, onSiteUpdated }: AdminDashboardPr
         fileInputRef.current.value = '';
       }
       await broadcastSiteUpdate(updated);
-      pushToast('success', 'Owner profile photo saved and live in the website header.');
+      pushToast('success', 'Owner profile photo saved to Supabase Storage and live in the website header.');
     } catch (err) {
       pushToast('error', err instanceof Error ? err.message : 'Failed to upload profile photo.');
     } finally {
@@ -336,14 +318,14 @@ export function AdminDashboard({ onBackToSite, onSiteUpdated }: AdminDashboardPr
   };
 
   const handleDeleteAvatar = async () => {
-    if (!authToken) return;
+    if (!isAuthorizedAdmin) return;
     setAvatarBusy(true);
     try {
-      const updated = await deleteAdminAvatar(authToken);
+      const updated = await deleteAdminAvatar();
       syncFromConfig(updated);
       setConfirmRemoveAvatar(false);
       await broadcastSiteUpdate(updated);
-      pushToast('success', 'Owner profile photo removed from the website.');
+      pushToast('success', 'Owner profile photo removed from Supabase Storage and the website.');
     } catch (err) {
       pushToast('error', err instanceof Error ? err.message : 'Failed to remove profile photo.');
     } finally {
@@ -353,12 +335,11 @@ export function AdminDashboard({ onBackToSite, onSiteUpdated }: AdminDashboardPr
 
   const handleSaveProfileMeta = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!authToken) return;
+    if (!isAuthorizedAdmin) return;
     setSavingProfile(true);
     try {
-      // If a new photo was selected but not yet uploaded, upload it automatically so it is never lost
       if (selectedFile) {
-        await uploadAdminAvatar(authToken, selectedFile);
+        await uploadAdminAvatar(selectedFile);
         if (selectedPreviewUrl) {
           URL.revokeObjectURL(selectedPreviewUrl);
         }
@@ -368,14 +349,14 @@ export function AdminDashboard({ onBackToSite, onSiteUpdated }: AdminDashboardPr
           fileInputRef.current.value = '';
         }
       }
-      const updated = await updateAdminSettings(authToken, {
+      const updated = await updateAdminSettings({
         owner_name: settingsDraft.owner_name,
         owner_role: settingsDraft.owner_role,
         show_owner_photo: settingsDraft.show_owner_photo,
       });
       syncFromConfig(updated);
       await broadcastSiteUpdate(updated);
-      pushToast('success', 'Owner profile settings saved and live on the website.');
+      pushToast('success', 'Owner profile settings saved to Supabase and live on the website.');
     } catch (err) {
       pushToast('error', err instanceof Error ? err.message : 'Could not save profile settings.');
     } finally {
@@ -443,7 +424,7 @@ export function AdminDashboard({ onBackToSite, onSiteUpdated }: AdminDashboardPr
   };
 
   const handleSaveSocialLinks = async () => {
-    if (!authToken) return;
+    if (!isAuthorizedAdmin) return;
 
     const normalizedDraft = socialDraft.map((item, idx) => {
       const normalizedUrl = normalizeExternalUrl(item.url);
@@ -479,7 +460,7 @@ export function AdminDashboard({ onBackToSite, onSiteUpdated }: AdminDashboardPr
         enabled: item.enabled,
         sort_order: idx,
       }));
-      const updated = await updateAdminSocialLinks(authToken, payload);
+      const updated = await updateAdminSocialLinks(payload);
       syncFromConfig(updated);
       await broadcastSiteUpdate(updated);
       const liveCount = updated.social_links.filter(
@@ -488,7 +469,7 @@ export function AdminDashboard({ onBackToSite, onSiteUpdated }: AdminDashboardPr
       pushToast(
         'success',
         liveCount > 0
-          ? `Saved! ${liveCount} social ${liveCount === 1 ? 'link is' : 'links are'} now live on your homepage.`
+          ? `Saved to Supabase! ${liveCount} social ${liveCount === 1 ? 'link is' : 'links are'} now live on your homepage.`
           : 'Social links saved. Toggle at least one link with a URL to Visible to display it on your homepage.'
       );
     } catch (err) {
@@ -500,7 +481,7 @@ export function AdminDashboard({ onBackToSite, onSiteUpdated }: AdminDashboardPr
 
   const handleSaveContactEmail = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!authToken) return;
+    if (!isAuthorizedAdmin) return;
     const trimmed = settingsDraft.contact_email.trim();
     if (trimmed && !EMAIL_PATTERN.test(trimmed)) {
       pushToast('error', 'Please enter a valid email address.');
@@ -508,7 +489,7 @@ export function AdminDashboard({ onBackToSite, onSiteUpdated }: AdminDashboardPr
     }
     setSavingEmail(true);
     try {
-      const updated = await updateAdminSettings(authToken, {
+      const updated = await updateAdminSettings({
         contact_email: trimmed,
       });
       syncFromConfig(updated);
@@ -516,7 +497,7 @@ export function AdminDashboard({ onBackToSite, onSiteUpdated }: AdminDashboardPr
       pushToast(
         'success',
         trimmed
-          ? 'Official contact email updated across the website.'
+          ? 'Official contact email updated in Supabase and across the website.'
           : 'Contact email cleared from public pages.'
       );
     } catch (err) {
@@ -528,14 +509,14 @@ export function AdminDashboard({ onBackToSite, onSiteUpdated }: AdminDashboardPr
 
   const handleSaveWebsiteSettings = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!authToken) return;
+    if (!isAuthorizedAdmin) return;
     if (!settingsDraft.site_name.trim()) {
       pushToast('error', 'Website brand name cannot be empty.');
       return;
     }
     setSavingWebsite(true);
     try {
-      const updated = await updateAdminSettings(authToken, {
+      const updated = await updateAdminSettings({
         site_name: settingsDraft.site_name.trim(),
         site_tagline: settingsDraft.site_tagline.trim(),
         social_section_title: settingsDraft.social_section_title.trim() || 'Connect With Us',
@@ -544,7 +525,7 @@ export function AdminDashboard({ onBackToSite, onSiteUpdated }: AdminDashboardPr
       });
       syncFromConfig(updated);
       await broadcastSiteUpdate(updated);
-      pushToast('success', 'Website settings saved and published.');
+      pushToast('success', 'Website settings saved to Supabase and published.');
     } catch (err) {
       pushToast('error', err instanceof Error ? err.message : 'Could not save website settings.');
     } finally {
@@ -554,7 +535,7 @@ export function AdminDashboard({ onBackToSite, onSiteUpdated }: AdminDashboardPr
 
   const handleChangePassword = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!authToken) return;
+    if (!isAuthorizedAdmin || !sessionStatus?.email) return;
     if (newPwd.length < 10) {
       pushToast('error', 'New password must be at least 10 characters long.');
       return;
@@ -565,11 +546,11 @@ export function AdminDashboard({ onBackToSite, onSiteUpdated }: AdminDashboardPr
     }
     setChangingPwd(true);
     try {
-      await changeAdminPassword(authToken, currentPwd, newPwd);
+      await changeAdminPasswordWithSupabase(sessionStatus.email, currentPwd, newPwd);
       setCurrentPwd('');
       setNewPwd('');
       setConfirmNewPwd('');
-      pushToast('success', 'Admin password updated securely. Other sessions were signed out.');
+      pushToast('success', 'Supabase administrator password updated securely.');
     } catch (err) {
       pushToast('error', err instanceof Error ? err.message : 'Could not update admin password.');
     } finally {
@@ -612,10 +593,10 @@ export function AdminDashboard({ onBackToSite, onSiteUpdated }: AdminDashboardPr
   }
 
   // ---------------------------------------------------------------------------
-  // 2. Unauthenticated View (Initial Setup Claim OR Secure Login)
+  // 2. Unauthenticated View (Supabase Auth Login or Missing Config Notice)
   // ---------------------------------------------------------------------------
-  if (!authToken || !authStatus?.authenticated) {
-    const isInitialSetup = authStatus !== null && !authStatus.configured;
+  if (!isAuthorizedAdmin) {
+    const supabaseMissing = sessionStatus !== null && !sessionStatus.configured;
 
     return (
       <div className="relative flex min-h-screen flex-col justify-center bg-gradient-to-b from-[#F4EBFF] via-[#FDF2F8]/80 to-[#F8F9FC] px-4 py-10">
@@ -639,7 +620,7 @@ export function AdminDashboard({ onBackToSite, onSiteUpdated }: AdminDashboardPr
           <div className="rounded-3xl border border-slate-200/80 bg-white p-6 sm:p-8 shadow-[0_18px_42px_-20px_rgba(124,58,237,0.22)]">
             <div className="mb-6 space-y-3 text-center">
               <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-tr from-[#EC4899] via-[#9333EA] to-[#4F46E5] text-white shadow-md shadow-purple-500/20">
-                {isInitialSetup ? (
+                {supabaseMissing ? (
                   <ShieldCheck className="h-6 w-6" aria-hidden="true" />
                 ) : (
                   <Lock className="h-5 w-5" aria-hidden="true" />
@@ -647,15 +628,28 @@ export function AdminDashboard({ onBackToSite, onSiteUpdated }: AdminDashboardPr
               </div>
               <div className="space-y-1">
                 <h1 className="text-2xl font-extrabold tracking-tight text-slate-900">
-                  {isInitialSetup ? 'Set Up Daxora Admin' : 'Daxora Admin Login'}
+                  Daxora Admin Login
                 </h1>
                 <p className="text-sm text-slate-600">
-                  {isInitialSetup
-                    ? 'Create your private administrator credentials to secure this dashboard. This one-time setup locks immediately after completion.'
-                    : 'Sign in with your administrator credentials to manage profile photo, social links, contact email, and settings.'}
+                  {supabaseMissing
+                    ? 'Connect your Supabase project to enable administrator login, database settings, and owner photo storage.'
+                    : 'Sign in with your authorized Supabase administrator email and password.'}
                 </p>
               </div>
             </div>
+
+            {supabaseMissing && (
+              <div
+                role="alert"
+                className="mb-5 space-y-2 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3.5 text-xs sm:text-sm text-amber-950"
+              >
+                <p className="font-bold">Supabase environment variables required</p>
+                <p className="leading-relaxed text-amber-900">
+                  {sessionStatus.configError ||
+                    'Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY in Vercel Environment Variables, run supabase/schema.sql in Supabase SQL Editor, and add your admin email to public.admin_users.'}
+                </p>
+              </div>
+            )}
 
             {authError && (
               <div
@@ -669,39 +663,38 @@ export function AdminDashboard({ onBackToSite, onSiteUpdated }: AdminDashboardPr
 
             <form onSubmit={handleAuthSubmit} className="space-y-4">
               <div className="space-y-1.5">
-                <label htmlFor="admin-username" className="block text-xs font-semibold text-slate-700">
-                  Admin Username
+                <label htmlFor="admin-email" className="block text-xs font-semibold text-slate-700">
+                  Admin Email
                 </label>
                 <input
-                  id="admin-username"
-                  type="text"
-                  autoComplete="username"
-                  value={usernameInput}
-                  onChange={(e) => setUsernameInput(e.target.value)}
+                  id="admin-email"
+                  type="email"
+                  autoComplete="email"
+                  value={emailInput}
+                  onChange={(e) => setEmailInput(e.target.value)}
                   required
-                  minLength={3}
-                  maxLength={64}
-                  placeholder="admin"
-                  className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-[#F8F9FC] px-3.5 text-sm text-slate-900 transition-colors focus:border-[#7C3AED] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#7C3AED]/15"
+                  disabled={supabaseMissing}
+                  placeholder="admin@daxora.in"
+                  className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-[#F8F9FC] px-3.5 text-sm text-slate-900 transition-colors focus:border-[#7C3AED] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#7C3AED]/15 disabled:opacity-60"
                 />
               </div>
 
               <div className="space-y-1.5">
                 <label htmlFor="admin-password" className="block text-xs font-semibold text-slate-700">
-                  {isInitialSetup ? 'Create Strong Password (min. 10 chars)' : 'Password'}
+                  Password
                 </label>
                 <div className="relative">
                   <input
                     id="admin-password"
                     type={showPassword ? 'text' : 'password'}
-                    autoComplete={isInitialSetup ? 'new-password' : 'current-password'}
+                    autoComplete="current-password"
                     value={passwordInput}
                     onChange={(e) => setPasswordInput(e.target.value)}
                     required
-                    minLength={isInitialSetup ? 10 : 1}
+                    disabled={supabaseMissing}
                     maxLength={128}
-                    placeholder={isInitialSetup ? 'At least 10 characters' : 'Enter your password'}
-                    className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-[#F8F9FC] pl-3.5 pr-11 text-sm text-slate-900 transition-colors focus:border-[#7C3AED] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#7C3AED]/15"
+                    placeholder="Enter your Supabase admin password"
+                    className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-[#F8F9FC] pl-3.5 pr-11 text-sm text-slate-900 transition-colors focus:border-[#7C3AED] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#7C3AED]/15 disabled:opacity-60"
                   />
                   <button
                     type="button"
@@ -718,36 +711,13 @@ export function AdminDashboard({ onBackToSite, onSiteUpdated }: AdminDashboardPr
                 </div>
               </div>
 
-              {isInitialSetup && (
-                <div className="space-y-1.5">
-                  <label
-                    htmlFor="admin-password-confirm"
-                    className="block text-xs font-semibold text-slate-700"
-                  >
-                    Confirm Password
-                  </label>
-                  <input
-                    id="admin-password-confirm"
-                    type={showPassword ? 'text' : 'password'}
-                    autoComplete="new-password"
-                    value={confirmPasswordInput}
-                    onChange={(e) => setConfirmPasswordInput(e.target.value)}
-                    required
-                    minLength={10}
-                    maxLength={128}
-                    placeholder="Re-enter your password"
-                    className="min-h-[44px] w-full rounded-xl border border-slate-200 bg-[#F8F9FC] px-3.5 text-sm text-slate-900 transition-colors focus:border-[#7C3AED] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#7C3AED]/15"
-                  />
-                </div>
-              )}
-
               <button
                 type="submit"
-                disabled={authSubmitting}
+                disabled={authSubmitting || supabaseMissing}
                 className="inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#EC4899] via-[#9333EA] to-[#4F46E5] px-5 py-2.5 text-sm font-semibold text-white shadow-md shadow-purple-500/20 transition-all hover:brightness-110 active:scale-[0.99] disabled:opacity-60 cursor-pointer"
               >
                 {authSubmitting && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
-                <span>{isInitialSetup ? 'Create Admin Account & Sign In' : 'Sign In to Dashboard'}</span>
+                <span>Sign In with Supabase</span>
               </button>
             </form>
           </div>
@@ -913,9 +883,9 @@ export function AdminDashboard({ onBackToSite, onSiteUpdated }: AdminDashboardPr
               </span>
               <div className="min-w-0">
                 <p className="truncate font-semibold text-slate-900">
-                  {authStatus.username || 'Admin'}
+                  {sessionStatus?.email || 'Admin'}
                 </p>
-                <p className="truncate text-[11px] text-slate-500">Administrator</p>
+                <p className="truncate text-[11px] text-slate-500">Supabase Admin</p>
               </div>
             </div>
 
@@ -1044,41 +1014,14 @@ export function AdminDashboard({ onBackToSite, onSiteUpdated }: AdminDashboardPr
 
                       <div className="rounded-2xl border border-slate-200/80 bg-white p-5">
                         <p className="text-xs font-medium text-slate-500">Storage &amp; Security</p>
-                        <p
-                          className={`mt-2 text-base font-bold ${
-                            config?.meta.is_ephemeral_render ? 'text-amber-700' : 'text-emerald-700'
-                          }`}
-                        >
-                          {config?.meta.storage_mode === 'postgresql'
-                            ? config.meta.supabase_storage_configured
-                              ? 'PostgreSQL + Supabase Storage'
-                              : 'PostgreSQL Connected'
-                            : config?.meta.storage_mode === 'postgresql_unconfigured'
-                              ? 'Database Not Configured'
-                              : config?.meta.is_ephemeral_render
-                                ? 'Temporary Render Disk'
-                                : 'Local Development DB'}
+                        <p className="mt-2 text-base font-bold text-emerald-700">
+                          Supabase DB &amp; Storage
                         </p>
                         <p className="mt-1 text-xs text-slate-500">
-                          {config?.meta.env_managed_auth ? 'Server Env Auth' : 'Scrypt Protected Auth'}
+                          Supabase Auth · RLS Protected
                         </p>
                       </div>
                     </div>
-
-                    {config?.meta.is_ephemeral_render && (
-                      <div
-                        role="alert"
-                        className="flex items-start gap-3 rounded-2xl border border-amber-200 bg-amber-50/90 px-4 py-3.5 text-xs sm:text-sm text-amber-950"
-                      >
-                        <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" aria-hidden="true" />
-                        <div className="space-y-1">
-                          <p className="font-bold">Configure Supabase PostgreSQL &amp; Storage on Render</p>
-                          <p className="leading-relaxed text-amber-900">
-                            Set <code className="rounded bg-amber-100 px-1 py-0.5 font-mono text-xs">DATABASE_URL</code> (Supabase PostgreSQL Session Pooler) plus <code className="rounded bg-amber-100 px-1 py-0.5 font-mono text-xs">SUPABASE_URL</code> and <code className="rounded bg-amber-100 px-1 py-0.5 font-mono text-xs">SUPABASE_SERVICE_ROLE_KEY</code> in your Render service Environment Variables to persist owner photos, social links, contact email, and admin settings permanently.
-                          </p>
-                        </div>
-                      </div>
-                    )}
 
                     {/* Live Header Lockup Preview */}
                     <section className="rounded-3xl border border-slate-200/80 bg-white p-6">
@@ -1822,88 +1765,78 @@ export function AdminDashboard({ onBackToSite, onSiteUpdated }: AdminDashboardPr
                       </div>
                     </form>
 
-                    {/* Admin Password / Security Management */}
+                    {/* Admin Password / Security Management (Supabase Auth) */}
                     <section className="rounded-3xl border border-slate-200/80 bg-white p-6 space-y-5">
                       <div className="flex items-center gap-2.5">
                         <KeyRound className="h-5 w-5 text-[#7C3AED]" aria-hidden="true" />
                         <h3 className="text-base font-bold text-slate-900">
-                          Administrator Security
+                          Administrator Security (Supabase Auth)
                         </h3>
                       </div>
 
-                      {config?.meta.env_managed_auth ? (
-                        <p className="rounded-2xl border border-slate-200/80 bg-[#F8F9FC] p-4 text-sm text-slate-600">
-                          Admin login is locked to the server-side{' '}
-                          <code className="font-mono text-xs font-semibold text-slate-800">
-                            ADMIN_PASSWORD
-                          </code>{' '}
-                          environment variable. To change your password, update that secret in your Render dashboard and restart the service.
-                        </p>
-                      ) : (
-                        <form onSubmit={handleChangePassword} className="space-y-4">
-                          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-                            <div className="space-y-1.5">
-                              <label htmlFor="current-pwd" className="block text-xs font-semibold text-slate-700">
-                                Current Password
-                              </label>
-                              <input
-                                id="current-pwd"
-                                type="password"
-                                autoComplete="current-password"
-                                required
-                                value={currentPwd}
-                                onChange={(e) => setCurrentPwd(e.target.value)}
-                                className="min-h-[42px] w-full rounded-xl border border-slate-200 bg-[#F8F9FC] px-3.5 text-sm text-slate-900 focus:border-[#7C3AED] focus:bg-white focus:outline-none"
-                              />
-                            </div>
-
-                            <div className="space-y-1.5">
-                              <label htmlFor="new-pwd" className="block text-xs font-semibold text-slate-700">
-                                New Password (min. 10 chars)
-                              </label>
-                              <input
-                                id="new-pwd"
-                                type="password"
-                                autoComplete="new-password"
-                                required
-                                minLength={10}
-                                value={newPwd}
-                                onChange={(e) => setNewPwd(e.target.value)}
-                                className="min-h-[42px] w-full rounded-xl border border-slate-200 bg-[#F8F9FC] px-3.5 text-sm text-slate-900 focus:border-[#7C3AED] focus:bg-white focus:outline-none"
-                              />
-                            </div>
-
-                            <div className="space-y-1.5">
-                              <label htmlFor="confirm-new-pwd" className="block text-xs font-semibold text-slate-700">
-                                Confirm New Password
-                              </label>
-                              <input
-                                id="confirm-new-pwd"
-                                type="password"
-                                autoComplete="new-password"
-                                required
-                                minLength={10}
-                                value={confirmNewPwd}
-                                onChange={(e) => setConfirmNewPwd(e.target.value)}
-                                className="min-h-[42px] w-full rounded-xl border border-slate-200 bg-[#F8F9FC] px-3.5 text-sm text-slate-900 focus:border-[#7C3AED] focus:bg-white focus:outline-none"
-                              />
-                            </div>
+                      <form onSubmit={handleChangePassword} className="space-y-4">
+                        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                          <div className="space-y-1.5">
+                            <label htmlFor="current-pwd" className="block text-xs font-semibold text-slate-700">
+                              Current Password
+                            </label>
+                            <input
+                              id="current-pwd"
+                              type="password"
+                              autoComplete="current-password"
+                              required
+                              value={currentPwd}
+                              onChange={(e) => setCurrentPwd(e.target.value)}
+                              className="min-h-[42px] w-full rounded-xl border border-slate-200 bg-[#F8F9FC] px-3.5 text-sm text-slate-900 focus:border-[#7C3AED] focus:bg-white focus:outline-none"
+                            />
                           </div>
 
-                          <div className="flex justify-end">
-                            <button
-                              type="submit"
-                              disabled={changingPwd}
-                              className="inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-slate-200 bg-slate-900 px-4 text-xs font-semibold text-white transition-colors hover:bg-slate-800 disabled:opacity-60 cursor-pointer"
-                            >
-                              {changingPwd && (
-                                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                              )}
-                              <span>Update Password</span>
-                            </button>
+                          <div className="space-y-1.5">
+                            <label htmlFor="new-pwd" className="block text-xs font-semibold text-slate-700">
+                              New Password (min. 10 chars)
+                            </label>
+                            <input
+                              id="new-pwd"
+                              type="password"
+                              autoComplete="new-password"
+                              required
+                              minLength={10}
+                              value={newPwd}
+                              onChange={(e) => setNewPwd(e.target.value)}
+                              className="min-h-[42px] w-full rounded-xl border border-slate-200 bg-[#F8F9FC] px-3.5 text-sm text-slate-900 focus:border-[#7C3AED] focus:bg-white focus:outline-none"
+                            />
                           </div>
-                        </form>
-                      )}
+
+                          <div className="space-y-1.5">
+                            <label htmlFor="confirm-new-pwd" className="block text-xs font-semibold text-slate-700">
+                              Confirm New Password
+                            </label>
+                            <input
+                              id="confirm-new-pwd"
+                              type="password"
+                              autoComplete="new-password"
+                              required
+                              minLength={10}
+                              value={confirmNewPwd}
+                              onChange={(e) => setConfirmNewPwd(e.target.value)}
+                              className="min-h-[42px] w-full rounded-xl border border-slate-200 bg-[#F8F9FC] px-3.5 text-sm text-slate-900 focus:border-[#7C3AED] focus:bg-white focus:outline-none"
+                            />
+                          </div>
+                        </div>
+
+                        <div className="flex justify-end">
+                          <button
+                            type="submit"
+                            disabled={changingPwd}
+                            className="inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-slate-200 bg-slate-900 px-4 text-xs font-semibold text-white transition-colors hover:bg-slate-800 disabled:opacity-60 cursor-pointer"
+                          >
+                            {changingPwd && (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                            )}
+                            <span>Update Password</span>
+                          </button>
+                        </div>
+                      </form>
                     </section>
                   </div>
                 )}
